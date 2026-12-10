@@ -194,6 +194,14 @@ class WindowTests(unittest.TestCase):
                     self.assertGreaterEqual(window.canvas.winfo_height(), 80)
                     self.assertLessEqual(window.status_label.winfo_rooty() + window.status_label.winfo_height(), window.winfo_rooty() + window.winfo_height())
                     window._set_resolution("day")
+                    window.date_var.set("01.01.2024")
+                    window._go_to_date()
+                    self.assertEqual(window.selected, date(2024, 1, 1))
+                    window.date_var.set("32.01.2024")
+                    window._go_to_date()
+                    self.assertEqual(window.selected, date(2024, 1, 1))
+                    window.selected = today
+                    window._render()
                     window.settings.update(host="192.0.2.80", port=8899)
                     window.snapshot_host = ("192.0.2.80", 8899)
                     window.snapshot = {"period": today.isoformat(), "values": {"load": 12345}, "observed_at": datetime.now().astimezone().isoformat()}

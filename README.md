@@ -31,7 +31,7 @@ Die bisherige Datenbank wird nur gelesen. Fehlende Einträge werden in die neue 
 - **Logger-Historie importieren** ruft ältere, im Wechselrichter noch verfügbare Tages- und Monatswerte ab. Das kann einige Zeit dauern.
 - Heutige Tageswerte werden als **Zwischenstand** mit Abrufzeit angezeigt. Sie liegen nur bis zum Schließen des Fensters im Arbeitsspeicher; die historischen Logger-Werte bleiben separat in der Datenbank.
 - **Tage** zeigt Montag bis Sonntag, **Monate** zeigt Januar bis Dezember und **Jahre** zeigt zwölf Jahresbalken als rollierenden Zeitraum. Jahreswerte werden aus den gespeicherten Monatswerten summiert.
-- Über die Pfeile oder einen Klick ins Diagramm können Tag, Monat oder Jahr ausgewählt werden.
+- Über die Pfeile oder einen Klick ins Diagramm können Tag, Monat oder Jahr ausgewählt werden. Mit **TT.MM.JJJJ** im Feld und **Gehe zu** springt die Ansicht direkt zum gewünschten Datum.
 - Über **Datei → Historie als CSV exportieren** lassen sich die gespeicherten Logger-Werte exportieren. Der vorläufige Zwischenstand ist darin nicht enthalten.
 - Beim Schließen wird die Anwendung beendet. Ein laufender Abruf kann dabei abgebrochen werden; bereits gespeicherte Werte bleiben erhalten.
 

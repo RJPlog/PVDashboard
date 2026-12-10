@@ -211,6 +211,11 @@ class Dashboard(tk.Tk):
         self.range_label.pack(side="right")
         self.previous_button = ttk.Button(chart_header, text="‹", width=3, style="Nav.TButton", command=lambda: self._move_period(-1))
         self.previous_button.pack(side="right")
+        self.date_var = tk.StringVar(value=date.today().strftime("%d.%m.%Y"))
+        self.date_entry = ttk.Entry(chart_header, textvariable=self.date_var, width=12, font=("Segoe UI", 10), justify="center")
+        self.date_entry.pack(side="right", padx=(10, 4), ipady=3)
+        self.goto_button = ttk.Button(chart_header, text="Gehe zu", style="Quiet.TButton", command=self._go_to_date)
+        self.goto_button.pack(side="right", padx=(0, 4))
 
         self.canvas = tk.Canvas(outer, background=COLORS["surface"], highlightbackground=COLORS["border"], highlightthickness=1, height=100, bd=0)
         self.canvas.pack(fill="both", expand=True)
@@ -285,6 +290,21 @@ class Dashboard(tk.Tk):
             self.selected = shift_month(self.selected, direction)
         else:
             self.selected = shift_year(self.selected, direction)
+        self._render()
+
+    def _go_to_date(self) -> None:
+        try:
+            target = datetime.strptime(self.date_var.get().strip(), "%d.%m.%Y").date()
+        except ValueError:
+            self._set_status("Bitte ein gültiges Datum im Format TT.MM.JJJJ eingeben.", error=True)
+            self.date_entry.focus_set()
+            return
+        if target > date.today():
+            self._set_status("Ein zukünftiges Datum kann nicht ausgewählt werden.", error=True)
+            self.date_entry.focus_set()
+            return
+        self.selected = target
+        self._set_status(f"Ausgewählt: {target:%d.%m.%Y}")
         self._render()
 
     def _period_key(self, value: date) -> str:
