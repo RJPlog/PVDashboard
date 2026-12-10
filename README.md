@@ -7,10 +7,11 @@ Die Desktop-Version befindet sich vollständig in diesem Ordner. Sie verwendet *
 ## Einmalige Einrichtung
 
 1. Installiere Python **3.11 oder neuer** für Windows. Die verwendete Kommunikationsbibliothek benötigt mindestens Python 3.11. Der Python Launcher (`py`) und Tkinter sollten mit installiert sein.
-2. Kopiere den Ordner `PVDashboard` auf den Windows-PC, der auf den Wechselrichter im Heimnetz zugreifen kann. Eine gegebenenfalls bereits vorhandene `.venv` nicht mitkopieren.
-3. Doppelklicke einmal auf `install.bat`. Das Skript erstellt eine eigene Python-Umgebung, installiert die Abhängigkeiten über das Internet und legt die Verknüpfung **PV Dashboard** mit eigenem Icon auf dem Desktop an.
-4. Starte künftig **PV Dashboard** auf dem Desktop per Doppelklick. Ein Browser oder Konsolenfenster ist dafür nicht nötig. Nach einem Umzug `install.bat` erneut ausführen, um die Desktop-Verknüpfung zu aktualisieren.
-5. Trage im Fenster die lokale IP-Adresse des Wechselrichters ein, lasse den Port auf `8899` und klicke **IP speichern**. Über **Aktualisieren** werden der aktuelle Tag und die jüngeren historischen Zeiträume gelesen.
+2. Öffne [das PVDashboard-Repository auf GitHub](https://github.com/RJPlog/PVDashboard), klicke auf **Code** und dann auf **Download ZIP**. Speichere die ZIP-Datei auf dem Windows-PC, der den Wechselrichter im Heimnetz erreicht.
+3. Öffne im Datei-Explorer den Ordner mit der ZIP-Datei, klicke sie mit der rechten Maustaste an und wähle **Alle extrahieren**. Öffne anschließend den entpackten Ordner, normalerweise `PVDashboard-main`. Dort liegt `install.bat`; du musst keinen Ordner namens `PVDashboard` anlegen oder umbenennen.
+4. Doppelklicke im entpackten Ordner auf `install.bat`. Das Skript erstellt dort die benötigte `.venv`, installiert die Abhängigkeiten über das Internet und legt die Verknüpfung **PV Dashboard** mit eigenem Icon auf dem Desktop an. Die `.venv` ist nicht im ZIP enthalten und muss nicht separat kopiert werden.
+5. Starte künftig **PV Dashboard** auf dem Desktop per Doppelklick. Ein Browser oder Konsolenfenster ist dafür nicht nötig. Verschiebe oder lösche den entpackten Ordner danach nicht, da die Desktop-Verknüpfung von dort startet. Nach einem Umzug `install.bat` am neuen Ort erneut ausführen.
+6. Trage im Fenster die lokale IP-Adresse des Wechselrichters ein, lasse den Port auf `8899` und klicke **IP speichern**. Über **Aktualisieren** werden der aktuelle Tag und die jüngeren historischen Zeiträume gelesen.
 
 Die Installation braucht Python und beim ersten Einrichten Internetzugang; es handelt sich noch nicht um eine eigenständige `.exe`. Das Programm greift danach direkt im Heimnetz auf den Wechselrichter zu, nicht auf ein Herstellerportal.
 
