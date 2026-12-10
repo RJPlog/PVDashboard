@@ -73,7 +73,14 @@ def shift_month(value: date, months: int) -> date:
     return date(year, month + 1, min(value.day, calendar.monthrange(year, month + 1)[1]))
 
 
+def shift_year(value: date, years: int) -> date:
+    year = value.year + years
+    return date(year, value.month, min(value.day, calendar.monthrange(year, value.month)[1]))
+
+
 def calendar_periods(selected: date, resolution: str) -> list[date]:
+    if resolution == "year":
+        return [date(selected.year - 11 + index, 1, 1) for index in range(12)]
     if resolution == "month":
         return [date(selected.year, month, 1) for month in range(1, 13)]
     monday = selected - timedelta(days=selected.weekday())
@@ -171,7 +178,9 @@ class Dashboard(tk.Tk):
         self.day_button = ttk.Button(toolbar, text="Tage", style="Primary.TButton", command=lambda: self._set_resolution("day"))
         self.day_button.pack(side="left", padx=(0, 3))
         self.month_button = ttk.Button(toolbar, text="Monate", style="Quiet.TButton", command=lambda: self._set_resolution("month"))
-        self.month_button.pack(side="left")
+        self.month_button.pack(side="left", padx=(0, 3))
+        self.year_button = ttk.Button(toolbar, text="Jahre", style="Quiet.TButton", command=lambda: self._set_resolution("year"))
+        self.year_button.pack(side="left")
         self.history_button = ttk.Button(toolbar, text="Logger-Historie importieren", style="Quiet.TButton", command=lambda: self._start_sync("history"))
         self.history_button.pack(side="right")
 
@@ -259,17 +268,42 @@ class Dashboard(tk.Tk):
         self.selected = date.today()
         self.day_button.configure(style="Primary.TButton" if resolution == "day" else "Quiet.TButton")
         self.month_button.configure(style="Primary.TButton" if resolution == "month" else "Quiet.TButton")
-        self.chart_title.config(text="Tägliche Energiewerte" if resolution == "day" else "Monatliche Energiewerte")
+        self.year_button.configure(style="Primary.TButton" if resolution == "year" else "Quiet.TButton")
+        if resolution == "day":
+            title = "Tägliche Energiewerte"
+        elif resolution == "month":
+            title = "Monatliche Energiewerte"
+        else:
+            title = "Jährliche Energiewerte"
+        self.chart_title.config(text=title)
         self._load_history()
 
     def _move_period(self, direction: int) -> None:
-        self.selected = self.selected + timedelta(days=direction) if self.resolution == "day" else shift_month(self.selected, direction)
+        if self.resolution == "day":
+            self.selected += timedelta(days=direction)
+        elif self.resolution == "month":
+            self.selected = shift_month(self.selected, direction)
+        else:
+            self.selected = shift_year(self.selected, direction)
         self._render()
 
     def _period_key(self, value: date) -> str:
-        return value.isoformat() if self.resolution == "day" else value.strftime("%Y-%m")
+        if self.resolution == "day":
+            return value.isoformat()
+        if self.resolution == "month":
+            return value.strftime("%Y-%m")
+        return str(value.year)
 
     def _effective_history(self) -> dict:
+        if self.resolution == "year":
+            monthly = energy_data.load_history(DATABASE_FILE, "month")
+            annual = {}
+            for period, values in monthly.items():
+                year = period[:4]
+                annual.setdefault(year, {})
+                for metric, value in values.items():
+                    annual[year][metric] = annual[year].get(metric, 0) + value
+            return annual
         data = {period: values.copy() for period, values in self.history.items()}
         if self.resolution == "day" and self.snapshot and self.snapshot_host == (self.settings.get("host"), self.settings.get("port")):
             today = date.today().isoformat()
@@ -279,7 +313,8 @@ class Dashboard(tk.Tk):
 
     def _load_history(self) -> None:
         try:
-            self.history = energy_data.load_history(DATABASE_FILE, self.resolution)
+            history_resolution = "month" if self.resolution == "year" else self.resolution
+            self.history = energy_data.load_history(DATABASE_FILE, history_resolution)
         except Exception as error:
             self.history = {}
             self._set_status(f"Datenbank konnte nicht gelesen werden: {error}", error=True)
@@ -354,14 +389,21 @@ class Dashboard(tk.Tk):
                 y2 = top + plot_height
                 canvas.create_rectangle(x1, y1, x2, y2, fill=COLORS[metric], outline="")
                 self.bar_regions.append((x1, y1, x2, y2, key, label, value))
-            label = WEEKDAYS[index] if self.resolution == "day" else MONTHS[index]
+            if self.resolution == "year":
+                label = str(periods[index].year)
+            elif self.resolution == "day":
+                label = WEEKDAYS[index]
+            else:
+                label = MONTHS[index]
             canvas.create_text(group_x + group_width / 2, height - 19, text=label, fill=COLORS["muted"], font=("Segoe UI", 9))
         if not valid:
             canvas.create_text(width / 2, height / 2, text="Keine Werte für diesen Zeitraum", fill=COLORS["muted"], font=("Segoe UI", 10))
         if self.resolution == "day":
             self.range_label.config(text=f"{periods[0]:%d.%m.%Y} – {periods[-1]:%d.%m.%Y}")
-        else:
+        elif self.resolution == "month":
             self.range_label.config(text=str(self.selected.year))
+        else:
+            self.range_label.config(text=f"{periods[0].year} – {periods[-1].year}")
 
     def _chart_motion(self, event) -> None:
         for x1, y1, x2, y2, period, label, value in self.bar_regions:

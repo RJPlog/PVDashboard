@@ -42,6 +42,10 @@ class CalendarTests(unittest.TestCase):
         self.assertEqual(periods[0], date(2028, 1, 1))
         self.assertEqual(periods[-1], date(2028, 12, 1))
         self.assertEqual(app.shift_month(date(2028, 1, 31), 1), date(2028, 2, 29))
+        years = app.calendar_periods(date(2028, 6, 1), "year")
+        self.assertEqual(years[0], date(2017, 1, 1))
+        self.assertEqual(years[-1], date(2028, 1, 1))
+        self.assertEqual(app.shift_year(date(2028, 2, 29), 1), date(2029, 2, 28))
         self.assertEqual(app.format_energy(12345), "12,35")
 
 
@@ -156,7 +160,7 @@ class CurrentDayTests(unittest.TestCase):
 
 
 class WindowTests(unittest.TestCase):
-    def test_window_renders_seven_days_and_twelve_months(self):
+    def test_window_renders_days_months_and_years(self):
         with tempfile.TemporaryDirectory(prefix="pvd-window-test-") as folder:
             root = pathlib.Path(folder)
             database = root / "energy.sqlite3"
@@ -178,6 +182,12 @@ class WindowTests(unittest.TestCase):
                     window.update()
                     month_labels = [window.canvas.itemcget(item, "text") for item in window.canvas.find_all() if window.canvas.type(item) == "text"]
                     self.assertTrue(all(label in month_labels for label in app.MONTHS))
+                    self.assertEqual(window.card_values["load"].cget("text"), "56,79 kWh")
+                    window._set_resolution("year")
+                    window.update()
+                    year_labels = [window.canvas.itemcget(item, "text") for item in window.canvas.find_all() if window.canvas.type(item) == "text"]
+                    self.assertIn(str(today.year), year_labels)
+                    self.assertIn("Jährliche Energiewerte", window.chart_title.cget("text"))
                     self.assertEqual(window.card_values["load"].cget("text"), "56,79 kWh")
                     self.assertFalse(window.busy)
                     self.assertTrue(window.status_label.winfo_ismapped())
