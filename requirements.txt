@@ -1,0 +1,2 @@
+rctclient==0.0.6
+tzdata; sys_platform == "win32"

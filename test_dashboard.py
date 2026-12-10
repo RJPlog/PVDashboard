@@ -1,0 +1,248 @@
+import pathlib
+import sqlite3
+import tempfile
+import threading
+import tkinter.font
+import unittest
+from datetime import date, datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import app
+import energy_data
+import rct_client
+
+
+class FakeInverter:
+    def __init__(self, missing=None):
+        self.missing = missing
+
+    def query_value(self, name):
+        if name == self.missing:
+            raise TimeoutError("not available")
+        return {
+            "energy.e_load_day": 5000,
+            "energy.e_dc_day[0]": 1234,
+            "energy.e_dc_day[1]": 2345,
+            "energy.e_grid_load_day": 500,
+            "energy.e_grid_feed_day": -900,
+        }[name]
+
+
+class CalendarTests(unittest.TestCase):
+    def test_calendar_week_crosses_year(self):
+        periods = app.calendar_periods(date(2027, 1, 1), "day")
+        self.assertEqual(periods[0], date(2026, 12, 28))
+        self.assertEqual(periods[-1], date(2027, 1, 3))
+        self.assertEqual(len(periods), 7)
+
+    def test_calendar_year_and_leap_month(self):
+        periods = app.calendar_periods(date(2028, 3, 10), "month")
+        self.assertEqual(len(periods), 12)
+        self.assertEqual(periods[0], date(2028, 1, 1))
+        self.assertEqual(periods[-1], date(2028, 12, 1))
+        self.assertEqual(app.shift_month(date(2028, 1, 31), 1), date(2028, 2, 29))
+        self.assertEqual(app.format_energy(12345), "12,35")
+
+
+class DatabaseTests(unittest.TestCase):
+    def test_import_preserves_source_and_existing_values(self):
+        with tempfile.TemporaryDirectory(prefix="pvd-import-test-") as folder:
+            source = pathlib.Path(folder) / "old.sqlite3"
+            destination = pathlib.Path(folder) / "new.sqlite3"
+            energy_data.store_points(source, "day", "load", {"2026-12-01": 100, "2026-12-02": 200})
+            energy_data.store_points(destination, "day", "load", {"2026-12-01": 999})
+            self.assertEqual(energy_data.import_history(source, destination), 1)
+            self.assertEqual(energy_data.load_history(destination, "day")["2026-12-01"]["load"], 999)
+            self.assertEqual(energy_data.load_history(destination, "day")["2026-12-02"]["load"], 200)
+            self.assertEqual(energy_data.load_history(source, "day")["2026-12-01"]["load"], 100)
+            with self.assertRaises(ValueError):
+                energy_data.import_history(source, source)
+
+    def test_invalid_source_does_not_change_destination(self):
+        with tempfile.TemporaryDirectory(prefix="pvd-import-invalid-") as folder:
+            source = pathlib.Path(folder) / "invalid.sqlite3"
+            destination = pathlib.Path(folder) / "history.sqlite3"
+            connection = sqlite3.connect(source)
+            connection.close()
+            energy_data.store_points(destination, "day", "load", {"2026-12-01": 999})
+            with self.assertRaises(sqlite3.Error):
+                energy_data.import_history(source, destination)
+            self.assertEqual(energy_data.load_history(destination, "day")["2026-12-01"]["load"], 999)
+
+
+class CurrentDayTests(unittest.TestCase):
+    def test_current_counters_and_partial_pv(self):
+        snapshot, errors = rct_client.read_current_day(FakeInverter(), timezone.utc)
+        self.assertFalse(errors)
+        self.assertEqual(snapshot["values"]["solar_a"] + snapshot["values"]["solar_b"], 3579)
+        self.assertEqual(snapshot["values"]["grid_export"], 900)
+        partial, errors = rct_client.read_current_day(FakeInverter("energy.e_dc_day[1]"), timezone.utc)
+        self.assertTrue(errors)
+        self.assertNotIn("solar_a", partial["values"])
+        self.assertNotIn("solar_b", partial["values"])
+
+    def test_day_change_does_not_mislabel_counters(self):
+        class MidnightClock(datetime):
+            calls = 0
+
+            @classmethod
+            def now(cls, tz=None):
+                cls.calls += 1
+                return cls(2026, 12, 10 + (cls.calls > 1), tzinfo=timezone.utc)
+
+        with patch.object(rct_client, "datetime", MidnightClock):
+            with self.assertRaisesRegex(RuntimeError, "Tageswechsel"):
+                rct_client.read_current_day(FakeInverter(), timezone.utc)
+
+    def test_logger_wall_time_does_not_shift_dates(self):
+        class FakeLogger:
+            def __init__(self):
+                self.calls = 0
+
+            def query_series(self, _name, _timestamp):
+                self.calls += 1
+                if self.calls > 1:
+                    return (None, {})
+                return (None, {datetime(2026, 12, 9, 23, 30, tzinfo=timezone.utc): 1234})
+
+        result = rct_client.query_history(FakeLogger(), "logger.day_ea_log_ts", "day", datetime(2026, 12, 8), timezone(timedelta(hours=1)))
+        self.assertEqual(result, {"2026-12-09": 1234})
+
+    def test_read_request_reassembles_network_fragments(self):
+        class FakeFrame:
+            def __init__(self):
+                self.parts = bytearray()
+                self.id = 42
+                self.command = "response"
+                self.data = b""
+
+            def consume(self, pending):
+                count = len(pending)
+                self.parts.extend(pending)
+                if self.parts == b"ab":
+                    self.data = b"value"
+                return count
+
+            def complete(self):
+                return self.parts == b"ab"
+
+        class FakeSocket:
+            def __init__(self):
+                self.fragments = [b"a", b"b"]
+                self.sent = []
+
+            def sendall(self, value):
+                self.sent.append(value)
+
+            def recv(self, _size):
+                return self.fragments.pop(0)
+
+        fake_socket = FakeSocket()
+        session = rct_client.RctSession("127.0.0.1", 8899)
+        session.sock = fake_socket
+        commands = SimpleNamespace(READ="read", WRITE="write", is_response=lambda value: value == "response")
+        registry = SimpleNamespace(get_by_name=lambda _name: SimpleNamespace(object_id=42, response_data_type="float"))
+        frames = []
+
+        def fake_make_frame(**kwargs):
+            frames.append(kwargs)
+            return b"request"
+
+        with patch.object(rct_client, "Command", commands, create=True), patch.object(rct_client, "REGISTRY", registry, create=True), patch.object(rct_client, "ReceiveFrame", FakeFrame, create=True), patch.object(rct_client, "make_frame", fake_make_frame, create=True), patch.object(rct_client, "decode_value", lambda _data_type, data: 1234.5 if data == b"value" else None, create=True), patch.object(rct_client.select, "select", lambda *_args: ([fake_socket], [], [])):
+            self.assertEqual(session.query_value("energy.e_dc_day[0]"), 1234.5)
+        self.assertEqual(frames, [{"command": "read", "id": 42, "payload": b""}])
+        self.assertEqual(fake_socket.sent, [b"request"])
+
+
+class WindowTests(unittest.TestCase):
+    def test_window_renders_seven_days_and_twelve_months(self):
+        with tempfile.TemporaryDirectory(prefix="pvd-window-test-") as folder:
+            root = pathlib.Path(folder)
+            database = root / "energy.sqlite3"
+            today = date.today()
+            yesterday = today - timedelta(days=1)
+            energy_data.store_points(database, "day", "load", {today.isoformat(): 12345, yesterday.isoformat(): 23456})
+            energy_data.store_points(database, "month", "load", {today.strftime("%Y-%m"): 56789})
+            with patch.object(app, "DATABASE_FILE", database), patch.object(app, "SETTINGS_FILE", root / "settings.json"), patch.object(rct_client, "AVAILABLE", False):
+                window = app.Dashboard()
+                try:
+                    window.geometry("760x650")
+                    window.update()
+                    self.assertEqual(window.card_values["load"].cget("text"), "12,35 kWh")
+                    day_labels = [window.canvas.itemcget(item, "text") for item in window.canvas.find_all() if window.canvas.type(item) == "text"]
+                    self.assertTrue(all(label in day_labels for label in app.WEEKDAYS))
+                    window._move_period(-1)
+                    self.assertEqual(window.card_values["load"].cget("text"), "23,46 kWh")
+                    window._set_resolution("month")
+                    window.update()
+                    month_labels = [window.canvas.itemcget(item, "text") for item in window.canvas.find_all() if window.canvas.type(item) == "text"]
+                    self.assertTrue(all(label in month_labels for label in app.MONTHS))
+                    self.assertEqual(window.card_values["load"].cget("text"), "56,79 kWh")
+                    self.assertFalse(window.busy)
+                    self.assertTrue(window.status_label.winfo_ismapped())
+                    self.assertGreaterEqual(window.canvas.winfo_height(), 80)
+                    self.assertLessEqual(window.status_label.winfo_rooty() + window.status_label.winfo_height(), window.winfo_rooty() + window.winfo_height())
+                    window._set_resolution("day")
+                    window.settings.update(host="192.0.2.80", port=8899)
+                    window.snapshot_host = ("192.0.2.80", 8899)
+                    window.snapshot = {"period": today.isoformat(), "values": {"load": 12345}, "observed_at": datetime.now().astimezone().isoformat()}
+                    window._render()
+                    window.update()
+                    period_label = window.card_periods["load"]
+                    label_font = tkinter.font.Font(font=period_label.cget("font"))
+                    self.assertIn("\nZwischenstand", period_label.cget("text"))
+                    self.assertLessEqual(max(label_font.measure(line) for line in period_label.cget("text").splitlines()), period_label.winfo_width())
+                finally:
+                    window.update_idletasks()
+                    window._close()
+
+    def test_synchronization_runs_off_ui_thread_and_shows_snapshot(self):
+        with tempfile.TemporaryDirectory(prefix="pvd-worker-test-") as folder:
+            root = pathlib.Path(folder)
+            started = threading.Event()
+            release = threading.Event()
+            workers = []
+            thread_class = threading.Thread
+            snapshot = {"period": date.today().isoformat(), "values": {"solar_a": 1234, "solar_b": 2345}, "observed_at": datetime.now().astimezone().isoformat()}
+
+            def create_thread(*args, **kwargs):
+                thread = thread_class(*args, **kwargs)
+                workers.append(thread)
+                return thread
+
+            def fake_sync(_settings, _database, _mode, _report, _stop, on_snapshot):
+                on_snapshot(snapshot)
+                started.set()
+                if not release.wait(5):
+                    raise TimeoutError("test synchronization timed out")
+                return {"snapshot": snapshot, "count": 0, "errors": [], "cancelled": False}
+
+            with patch.object(app, "DATABASE_FILE", root / "energy.sqlite3"), patch.object(app, "SETTINGS_FILE", root / "settings.json"), patch.object(rct_client, "AVAILABLE", True), patch.object(rct_client, "synchronize", fake_sync), patch.object(app.threading, "Thread", side_effect=create_thread):
+                window = app.Dashboard()
+                try:
+                    window.host_var.set("192.0.2.80")
+                    window._start_sync("recent", interactive=False)
+                    self.assertTrue(started.wait(5))
+                    self.assertTrue(window.busy)
+                    window._drain_messages()
+                    self.assertEqual(window.card_values["solar"].cget("text"), "3,58 kWh")
+                    self.assertIn("Zwischenstand", window.card_periods["solar"].cget("text"))
+                    window._set_resolution("month")
+                    self.assertEqual(window.resolution, "month")
+                    release.set()
+                    workers[0].join(timeout=5)
+                    self.assertFalse(workers[0].is_alive())
+                    window._drain_messages()
+                    self.assertFalse(window.busy)
+                finally:
+                    release.set()
+                    if workers:
+                        workers[0].join(timeout=5)
+                    window._set_busy(False)
+                    window.update_idletasks()
+                    window._close()
+
+
+if __name__ == "__main__":
+    unittest.main()
