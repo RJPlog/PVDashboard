@@ -270,7 +270,6 @@ class Dashboard(tk.Tk):
         if resolution == self.resolution:
             return
         self.resolution = resolution
-        self.selected = date.today()
         self.day_button.configure(style="Primary.TButton" if resolution == "day" else "Quiet.TButton")
         self.month_button.configure(style="Primary.TButton" if resolution == "month" else "Quiet.TButton")
         self.year_button.configure(style="Primary.TButton" if resolution == "year" else "Quiet.TButton")
@@ -349,6 +348,7 @@ class Dashboard(tk.Tk):
         return values.get(metric)
 
     def _render(self) -> None:
+        self.date_var.set(self.selected.strftime("%d.%m.%Y"))
         records = self._effective_history()
         selected_key = self._period_key(self.selected)
         for metric, _label in SERIES:
