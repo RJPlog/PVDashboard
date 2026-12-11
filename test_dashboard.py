@@ -175,7 +175,7 @@ class WindowTests(unittest.TestCase):
                 try:
                     with patch.object(app.messagebox, "showinfo") as showinfo:
                         window._show_license()
-                    self.assertEqual(app.APP_VERSION, "1.1.0")
+                    self.assertEqual(app.APP_VERSION, "1.2.0")
                     self.assertIn(f"PV Dashboard {app.APP_VERSION}", showinfo.call_args.args[1])
                 finally:
                     window.update_idletasks()

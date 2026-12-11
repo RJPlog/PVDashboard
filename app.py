@@ -18,7 +18,7 @@ import energy_data
 import rct_client
 
 
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 BASE_DIR = Path(__file__).resolve().parent
 SETTINGS_FILE = BASE_DIR / "settings.json"
 DATABASE_FILE = BASE_DIR / "data" / "energy.sqlite3"
