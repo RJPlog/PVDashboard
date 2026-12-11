@@ -167,6 +167,39 @@ class CurrentDayTests(unittest.TestCase):
 
 
 class WindowTests(unittest.TestCase):
+    def test_grid_export_is_positive_in_cards_and_charts(self):
+        with tempfile.TemporaryDirectory(prefix="pvd-export-test-") as folder:
+            root = pathlib.Path(folder)
+            database = root / "energy.sqlite3"
+            energy_data.store_points(database, "day", "grid_export", {"2024-01-15": -1200, "2024-01-16": 500})
+            energy_data.store_points(database, "month", "grid_export", {"2024-01": -12000, "2024-02": 3000})
+            with patch.object(app, "DATABASE_FILE", database), patch.object(app, "SETTINGS_FILE", root / "settings.json"), patch.object(rct_client, "AVAILABLE", False):
+                window = app.Dashboard()
+                try:
+                    window.update()
+                    window.selected = date(2024, 1, 15)
+                    window._render()
+                    self.assertEqual(window.card_values["grid_export"].cget("text"), "1,20 kWh")
+                    self.assertIn(("2024-01-15", "Einspeisung", 1200), [bar[4:] for bar in window.bar_regions])
+                    self.assertIn(("2024-01-16", "Einspeisung", 500), [bar[4:] for bar in window.bar_regions])
+                    export_bar = next(bar for bar in window.bar_regions if bar[4] == "2024-01-15" and bar[5] == "Einspeisung")
+                    window._chart_motion(SimpleNamespace(x=(export_bar[0] + export_bar[2]) / 2, y=(export_bar[1] + export_bar[3]) / 2))
+                    self.assertIn("1,20 kWh", window.chart_detail.cget("text"))
+                    self.assertIsNone(window._value({}, "2024-01-15", "grid_export"))
+                    self.assertEqual(window._value({"period": {"grid_export": 0, "load": -500}}, "period", "grid_export"), 0)
+                    self.assertEqual(window._value({"period": {"load": -500}}, "period", "load"), -500)
+                    window._set_resolution("month")
+                    self.assertEqual(window.card_values["grid_export"].cget("text"), "12,00 kWh")
+                    self.assertIn(("2024-01", "Einspeisung", 12000), [bar[4:] for bar in window.bar_regions])
+                    window._set_resolution("year")
+                    self.assertEqual(window.card_values["grid_export"].cget("text"), "15,00 kWh")
+                    self.assertIn(("2024", "Einspeisung", 15000), [bar[4:] for bar in window.bar_regions])
+                    self.assertEqual(energy_data.load_history(database, "day")["2024-01-15"]["grid_export"], -1200)
+                    self.assertEqual(energy_data.load_history(database, "month")["2024-01"]["grid_export"], -12000)
+                finally:
+                    window.update_idletasks()
+                    window._close()
+
     def test_license_dialog_shows_program_version(self):
         with tempfile.TemporaryDirectory(prefix="pvd-version-test-") as folder:
             root = pathlib.Path(folder)
@@ -175,7 +208,7 @@ class WindowTests(unittest.TestCase):
                 try:
                     with patch.object(app.messagebox, "showinfo") as showinfo:
                         window._show_license()
-                    self.assertEqual(app.APP_VERSION, "1.2.0")
+                    self.assertEqual(app.APP_VERSION, "1.2.1")
                     self.assertIn(f"PV Dashboard {app.APP_VERSION}", showinfo.call_args.args[1])
                 finally:
                     window.update_idletasks()

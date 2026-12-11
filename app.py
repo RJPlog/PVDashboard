@@ -18,7 +18,7 @@ import energy_data
 import rct_client
 
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.2.1"
 BASE_DIR = Path(__file__).resolve().parent
 SETTINGS_FILE = BASE_DIR / "settings.json"
 DATABASE_FILE = BASE_DIR / "data" / "energy.sqlite3"
@@ -337,6 +337,8 @@ class Dashboard(tk.Tk):
                 year = period[:4]
                 annual.setdefault(year, {})
                 for metric, value in values.items():
+                    if metric == "grid_export":
+                        value = abs(value)
                     annual[year][metric] = annual[year].get(metric, 0) + value
             return annual
         data = {period: values.copy() for period, values in self.history.items()}
@@ -361,7 +363,8 @@ class Dashboard(tk.Tk):
             solar_a = values.get("solar_a")
             solar_b = values.get("solar_b")
             return None if solar_a is None and solar_b is None else (solar_a or 0) + (solar_b or 0)
-        return values.get(metric)
+        value = values.get(metric)
+        return abs(value) if metric == "grid_export" and value is not None else value
 
     def _render(self) -> None:
         self.date_var.set(self.selected.strftime("%d.%m.%Y"))
