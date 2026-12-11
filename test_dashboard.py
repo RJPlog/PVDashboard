@@ -160,6 +160,20 @@ class CurrentDayTests(unittest.TestCase):
 
 
 class WindowTests(unittest.TestCase):
+    def test_license_dialog_shows_program_version(self):
+        with tempfile.TemporaryDirectory(prefix="pvd-version-test-") as folder:
+            root = pathlib.Path(folder)
+            with patch.object(app, "DATABASE_FILE", root / "energy.sqlite3"), patch.object(app, "SETTINGS_FILE", root / "settings.json"), patch.object(rct_client, "AVAILABLE", False):
+                window = app.Dashboard()
+                try:
+                    with patch.object(app.messagebox, "showinfo") as showinfo:
+                        window._show_license()
+                    self.assertEqual(app.APP_VERSION, "1.1.0")
+                    self.assertIn(f"PV Dashboard {app.APP_VERSION}", showinfo.call_args.args[1])
+                finally:
+                    window.update_idletasks()
+                    window._close()
+
     def test_enter_date_and_today_button(self):
         with tempfile.TemporaryDirectory(prefix="pvd-date-test-") as folder:
             root = pathlib.Path(folder)

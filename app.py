@@ -17,6 +17,7 @@ import energy_data
 import rct_client
 
 
+APP_VERSION = "1.1.0"
 BASE_DIR = Path(__file__).resolve().parent
 SETTINGS_FILE = BASE_DIR / "settings.json"
 DATABASE_FILE = BASE_DIR / "data" / "energy.sqlite3"
@@ -542,7 +543,7 @@ class Dashboard(tk.Tk):
     def _show_license(self) -> None:
         messagebox.showinfo(
             "Lizenz und Hinweise",
-            "PV Dashboard\n"
+            f"PV Dashboard {APP_VERSION}\n"
             "Copyright (C) 2026 RJPlog\n\n"
             "Dieses Programm steht unter der GNU General Public License, Version 3 oder einer späteren Version.\n"
             "Es wird ohne Gewährleistung bereitgestellt. Sie dürfen es unter den\n"
