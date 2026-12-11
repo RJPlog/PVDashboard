@@ -30,6 +30,13 @@ class FakeInverter:
 
 
 class CalendarTests(unittest.TestCase):
+    def test_chart_axis_uses_rounded_steps(self):
+        self.assertEqual(app.chart_axis_step(150000), 50)
+        self.assertEqual(app.chart_axis_step(56000), 20)
+        self.assertEqual(app.chart_axis_step(10000000), 5000)
+        self.assertAlmostEqual(app.chart_axis_step(10), 0.005)
+        self.assertEqual(app.chart_axis_step(0), 0.5)
+
     def test_calendar_week_crosses_year(self):
         periods = app.calendar_periods(date(2027, 1, 1), "day")
         self.assertEqual(periods[0], date(2026, 12, 28))
@@ -226,6 +233,7 @@ class WindowTests(unittest.TestCase):
                     window.update()
                     month_labels = [window.canvas.itemcget(item, "text") for item in window.canvas.find_all() if window.canvas.type(item) == "text"]
                     self.assertTrue(all(label in month_labels for label in app.MONTHS))
+                    self.assertTrue(all(label in month_labels for label in ("0", "20", "40", "60", "80")))
                     self.assertEqual(window.card_values["load"].cget("text"), "56,79 kWh")
                     window.date_var.set("15.05.2024")
                     window._go_to_date()

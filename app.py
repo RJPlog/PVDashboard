@@ -4,6 +4,7 @@ import calendar
 import csv
 import ipaddress
 import json
+import math
 import queue
 import sqlite3
 import threading
@@ -66,6 +67,12 @@ def format_energy(value: float | None) -> str:
     if value is None:
         return "--"
     return f"{value / 1000:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
+
+
+def chart_axis_step(maximum_wh: float) -> float:
+    raw_step = (maximum_wh * 1.12 or 1000) / 4000
+    magnitude = 10 ** math.floor(math.log10(raw_step))
+    return next(factor * magnitude for factor in (1, 2, 5, 10) if factor * magnitude >= raw_step)
 
 
 def shift_month(value: date, months: int) -> date:
@@ -391,13 +398,15 @@ class Dashboard(tk.Tk):
         keys = [self._period_key(value) for value in periods]
         values = [self._value(records, key, metric) for key in keys for metric, _label in SERIES]
         valid = [value for value in values if value is not None and value >= 0]
-        maximum = max(valid, default=1000) * 1.12 or 1000
+        axis_step = chart_axis_step(max(valid, default=0))
+        maximum = axis_step * 4000
+        decimals = max(0, -math.floor(math.log10(axis_step)))
         for tick in range(5):
             axis_y = top + plot_height * tick / 4
             canvas.create_line(left, axis_y, width - right, axis_y, fill="#e9efeb")
             if valid:
-                axis_value = maximum * (1 - tick / 4) / 1000
-                label = f"{axis_value:.1f}".replace(".", ",") if maximum < 5000 else f"{axis_value:.0f}"
+                axis_value = axis_step * (4 - tick)
+                label = f"{axis_value:.{decimals}f}".replace(".", ",")
                 canvas.create_text(left - 8, axis_y, text=label, anchor="e", fill=COLORS["muted"], font=("Segoe UI", 9))
         group_width = plot_width / len(keys)
         bar_width = max(2, min(18, group_width * 0.68 / len(SERIES)))
