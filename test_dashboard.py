@@ -160,6 +160,36 @@ class CurrentDayTests(unittest.TestCase):
 
 
 class WindowTests(unittest.TestCase):
+    def test_enter_date_and_today_button(self):
+        with tempfile.TemporaryDirectory(prefix="pvd-date-test-") as folder:
+            root = pathlib.Path(folder)
+            with patch.object(app, "DATABASE_FILE", root / "energy.sqlite3"), patch.object(app, "SETTINGS_FILE", root / "settings.json"), patch.object(rct_client, "AVAILABLE", False):
+                window = app.Dashboard()
+                try:
+                    window.geometry("760x650")
+                    window.update()
+                    self.assertEqual(window.date_entry.winfo_height(), window.today_button.winfo_height())
+                    window.date_entry.focus_force()
+                    window.update()
+                    window.date_var.set("15.05.2024")
+                    window.date_entry.event_generate("<Return>")
+                    window.update()
+                    self.assertEqual(window.selected, date(2024, 5, 15))
+                    self.assertEqual(window.date_var.get(), "15.05.2024")
+                    window.date_var.set("32.01.2024")
+                    window.date_entry.event_generate("<Return>")
+                    window.update()
+                    self.assertEqual(window.selected, date(2024, 5, 15))
+                    self.assertIn("gültiges Datum", window.status_label.cget("text"))
+                    for resolution in ("day", "month", "year"):
+                        window._set_resolution(resolution)
+                        window.today_button.invoke()
+                        self.assertEqual(window.selected, date.today())
+                        self.assertEqual(window.date_var.get(), date.today().strftime("%d.%m.%Y"))
+                        self.assertEqual(window.resolution, resolution)
+                finally:
+                    window._close()
+
     def test_window_renders_days_months_and_years(self):
         with tempfile.TemporaryDirectory(prefix="pvd-window-test-") as folder:
             root = pathlib.Path(folder)

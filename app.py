@@ -211,11 +211,14 @@ class Dashboard(tk.Tk):
         self.range_label.pack(side="right")
         self.previous_button = ttk.Button(chart_header, text="‹", width=3, style="Nav.TButton", command=lambda: self._move_period(-1))
         self.previous_button.pack(side="right")
+        date_controls = tk.Frame(chart_header, background=COLORS["background"])
+        date_controls.pack(side="right", padx=(0, 10))
         self.date_var = tk.StringVar(value=date.today().strftime("%d.%m.%Y"))
-        self.date_entry = ttk.Entry(chart_header, textvariable=self.date_var, width=12, font=("Segoe UI", 10), justify="center")
-        self.date_entry.pack(side="right", padx=(10, 4), ipady=3)
-        self.goto_button = ttk.Button(chart_header, text="Gehe zu", style="Quiet.TButton", command=self._go_to_date)
-        self.goto_button.pack(side="right", padx=(0, 4))
+        self.date_entry = ttk.Entry(date_controls, textvariable=self.date_var, width=12, font=("Segoe UI", 10), justify="center")
+        self.date_entry.grid(row=0, column=1, sticky="ns")
+        self.date_entry.bind("<Return>", lambda _event: self._go_to_date())
+        self.today_button = ttk.Button(date_controls, text="Heute", style="Quiet.TButton", command=self._go_to_today)
+        self.today_button.grid(row=0, column=0, sticky="ns", padx=(0, 4))
 
         self.canvas = tk.Canvas(outer, background=COLORS["surface"], highlightbackground=COLORS["border"], highlightthickness=1, height=100, bd=0)
         self.canvas.pack(fill="both", expand=True)
@@ -304,6 +307,11 @@ class Dashboard(tk.Tk):
             return
         self.selected = target
         self._set_status(f"Ausgewählt: {target:%d.%m.%Y}")
+        self._render()
+
+    def _go_to_today(self) -> None:
+        self.selected = date.today()
+        self._set_status(f"Ausgewählt: {self.selected:%d.%m.%Y}")
         self._render()
 
     def _period_key(self, value: date) -> str:
