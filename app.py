@@ -19,6 +19,7 @@ import rct_client
 
 
 APP_VERSION = "2.0.0"
+AUTO_REFRESH_INTERVAL_MS = 10 * 60 * 1000
 BASE_DIR = Path(__file__).resolve().parent
 SETTINGS_FILE = BASE_DIR / "settings.json"
 DATABASE_FILE = BASE_DIR / "data" / "energy.sqlite3"
@@ -117,6 +118,8 @@ class Dashboard(tk.Tk):
         self.messages: queue.Queue = queue.Queue()
         self.stop_event = threading.Event()
         self.busy = False
+        self.auto_refresh_var = tk.BooleanVar(value=True)
+        self.auto_refresh_timer = None
         self.bar_regions = []
         self.card_values = {}
         self.card_periods = {}
@@ -185,6 +188,12 @@ class Dashboard(tk.Tk):
         self.port_entry.pack(side="left", ipady=5, padx=(0, 8))
         self.save_button = ttk.Button(setup, text="IP speichern", style="Quiet.TButton", command=self._save_connection)
         self.save_button.pack(side="left")
+        auto_frame = tk.Frame(setup, background="#e6f0eb")
+        auto_frame.pack(side="right", padx=(12, 0))
+        self.auto_refresh_check = ttk.Checkbutton(auto_frame, text="Automatisch aktualisieren", variable=self.auto_refresh_var, command=self._auto_refresh_changed)
+        self.auto_refresh_check.pack(side="left")
+        self.auto_status_label = self._label(auto_frame, "10 min", background="#e6f0eb", foreground=COLORS["muted"], font=("Segoe UI", 9))
+        self.auto_status_label.pack(side="left", padx=(8, 0))
         self.refresh_button = ttk.Button(setup, text="Aktualisieren", style="Primary.TButton", command=lambda: self._start_sync("recent"))
         self.refresh_button.pack(side="right")
 
@@ -298,9 +307,35 @@ class Dashboard(tk.Tk):
             self.snapshot_host = None
         self.settings = settings
         self.connection_label.config(text="IP gespeichert", foreground=COLORS["muted"])
+        self._schedule_auto_refresh()
         if not silent:
             self._set_status("IP-Adresse gespeichert.")
         return True
+
+    def _auto_refresh_changed(self) -> None:
+        if self.auto_refresh_var.get():
+            self._set_status("Automatische Aktualisierung aktiviert (10 Minuten).")
+            self._schedule_auto_refresh()
+        elif self.auto_refresh_timer is not None:
+            self.after_cancel(self.auto_refresh_timer)
+            self.auto_refresh_timer = None
+            self.auto_status_label.config(text="deaktiviert")
+
+    def _schedule_auto_refresh(self) -> None:
+        if self.auto_refresh_timer is not None:
+            self.after_cancel(self.auto_refresh_timer)
+            self.auto_refresh_timer = None
+        if self.auto_refresh_var.get() and self.settings.get("host"):
+            self.auto_status_label.config(text="nächste Abfrage in 10 min")
+            self.auto_refresh_timer = self.after(AUTO_REFRESH_INTERVAL_MS, self._auto_refresh_tick)
+
+    def _auto_refresh_tick(self) -> None:
+        self.auto_refresh_timer = None
+        if self.auto_refresh_var.get() and self.settings.get("host"):
+            if self.busy:
+                self._schedule_auto_refresh()
+            else:
+                self._start_sync("current", interactive=False)
 
     def _set_resolution(self, resolution: str) -> None:
         if resolution == self.resolution:
@@ -543,7 +578,7 @@ class Dashboard(tk.Tk):
 
     def _set_busy(self, busy: bool) -> None:
         self.busy = busy
-        for widget in (self.refresh_button, self.history_button, self.save_button, self.host_entry, self.port_entry):
+        for widget in (self.refresh_button, self.history_button, self.save_button, self.host_entry, self.port_entry, self.auto_refresh_check):
             widget.configure(state="disabled" if busy else "normal")
 
     def _start_sync(self, mode: str, interactive: bool = True) -> None:
@@ -588,6 +623,8 @@ class Dashboard(tk.Tk):
                     self.snapshot = payload.get("snapshot")
                     self.snapshot_host = (self.settings.get("host"), self.settings.get("port"))
                     self.connection_label.config(text="Zuletzt verbunden", foreground=COLORS["accent"])
+                    self.auto_status_label.config(text=f"letzte Abfrage {datetime.now():%H:%M}")
+                    self._schedule_auto_refresh()
                     self._load_history()
                     if payload["errors"]:
                         self._set_status(f"Teilweise aktualisiert: {'; '.join(payload['errors'])}", error=True)
@@ -707,6 +744,9 @@ class Dashboard(tk.Tk):
         if self.busy and not messagebox.askyesno("Aktualisierung läuft", "Die laufende Aktualisierung abbrechen und das Fenster schließen?", parent=self):
             return
         self.stop_event.set()
+        if self.auto_refresh_timer is not None:
+            self.after_cancel(self.auto_refresh_timer)
+            self.auto_refresh_timer = None
         if self.message_timer is not None:
             self.after_cancel(self.message_timer)
             self.message_timer = None

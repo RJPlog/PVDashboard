@@ -133,7 +133,7 @@ def query_history(session: RctSession, name: str, resolution: str, cutoff: datet
 
 
 def synchronize(settings: dict, database_path, mode: str, report, stop_event, on_snapshot=None) -> dict:
-    if mode not in {"recent", "history"}:
+    if mode not in {"current", "recent", "history"}:
         raise ValueError("Ungültiger Aktualisierungsmodus")
     host = settings.get("host", "").strip()
     if not host:
@@ -157,6 +157,8 @@ def synchronize(settings: dict, database_path, mode: str, report, stop_event, on
             errors.extend(current_errors)
             if on_snapshot is not None and snapshot["values"]:
                 on_snapshot(snapshot)
+            if mode == "current":
+                return {"snapshot": snapshot, "count": 0, "errors": errors, "cancelled": False}
         except Exception as error:
             errors.append(f"Aktuelle Tageswerte: {error}")
         for resolution, cutoff in work:

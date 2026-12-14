@@ -28,6 +28,7 @@ Die bisherige Datenbank wird nur gelesen. Fehlende Einträge werden in die neue 
 ## Nutzung
 
 - **Aktualisieren** liest die aktuellen Tageszähler und die jüngeren Logger-Daten einmalig. Wenn bereits eine IP gespeichert ist, startet beim Öffnen des Fensters ebenfalls ein einmaliger Abruf. Es gibt keine regelmäßigen automatischen Wechselrichter-Abfragen.
+- **Automatisch aktualisieren** ist standardmäßig aktiviert und liest alle zehn Minuten nur die aktuellen Tageswerte. Die Logger-Historie wird dadurch nicht regelmäßig neu geladen; sie bleibt der manuellen Aktualisierung beziehungsweise dem Historienimport vorbehalten.
 - **Logger-Historie importieren** ruft ältere, im Wechselrichter noch verfügbare Tages- und Monatswerte ab. Das kann einige Zeit dauern.
 - Heutige Tageswerte werden als **Zwischenstand** mit Abrufzeit angezeigt. Sie liegen nur bis zum Schließen des Fensters im Arbeitsspeicher; die historischen Logger-Werte bleiben separat in der Datenbank.
 - **Tage** zeigt Montag bis Sonntag, **Monate** zeigt Januar bis Dezember und **Jahre** zeigt zwölf Jahresbalken als rollierenden Zeitraum. Jahreswerte werden aus den gespeicherten Monatswerten summiert.

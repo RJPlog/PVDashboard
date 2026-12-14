@@ -167,6 +167,21 @@ class CurrentDayTests(unittest.TestCase):
 
 
 class WindowTests(unittest.TestCase):
+    def test_auto_refresh_starts_current_mode_after_ten_minutes(self):
+        with tempfile.TemporaryDirectory(prefix="pvd-auto-refresh-test-") as folder:
+            root = pathlib.Path(folder)
+            with patch.object(app, "DATABASE_FILE", root / "energy.sqlite3"), patch.object(app, "SETTINGS_FILE", root / "settings.json"), patch.object(rct_client, "AVAILABLE", False):
+                window = app.Dashboard()
+                try:
+                    calls = []
+                    window.settings["host"] = "192.0.2.1"
+                    window._start_sync = lambda mode, interactive=True: calls.append((mode, interactive))
+                    window._auto_refresh_tick()
+                    self.assertEqual(app.AUTO_REFRESH_INTERVAL_MS, 600000)
+                    self.assertEqual(calls, [("current", False)])
+                finally:
+                    window._close()
+
     def test_year_economics_uses_saved_prices_and_total(self):
         with tempfile.TemporaryDirectory(prefix="pvd-economics-test-") as folder:
             root = pathlib.Path(folder)
