@@ -167,6 +167,28 @@ class CurrentDayTests(unittest.TestCase):
 
 
 class WindowTests(unittest.TestCase):
+    def test_year_economics_uses_saved_prices_and_total(self):
+        with tempfile.TemporaryDirectory(prefix="pvd-economics-test-") as folder:
+            root = pathlib.Path(folder)
+            database = root / "energy.sqlite3"
+            year = date.today().year
+            for metric, value in (("solar_a", 1000), ("solar_b", 1000), ("grid_export", -500)):
+                energy_data.store_points(database, "month", metric, {f"{year}-01": value})
+            with patch.object(app, "DATABASE_FILE", database), patch.object(app, "SETTINGS_FILE", root / "settings.json"), patch.object(rct_client, "AVAILABLE", False):
+                window = app.Dashboard()
+                try:
+                    window.settings["yearly_prices"] = {str(year): {"electricity_price_ct": 30.0, "feed_in_tariff_ct": 8.0}}
+                    window._set_resolution("year")
+                    window.update()
+                    self.assertEqual(window.economics_values["electricity"].cget("text"), "30,00 ct/kWh")
+                    self.assertEqual(window.economics_values["feed_in"].cget("text"), "8,00 ct/kWh")
+                    self.assertEqual(window.economics_values["annual"].cget("text"), "0,49 €")
+                    self.assertEqual(window.economics_total.cget("text"), "Gesamte Einsparung: 0,49 €")
+                    self.assertEqual(window.economics_frame.winfo_ismapped(), 1)
+                finally:
+                    window.update_idletasks()
+                    window._close()
+
     def test_grid_export_is_positive_in_cards_and_charts(self):
         with tempfile.TemporaryDirectory(prefix="pvd-export-test-") as folder:
             root = pathlib.Path(folder)

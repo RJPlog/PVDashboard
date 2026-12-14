@@ -69,6 +69,12 @@ def format_energy(value: float | None) -> str:
     return f"{value / 1000:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
 
 
+def format_currency(value: float | None) -> str:
+    if value is None:
+        return "--"
+    return f"{value:,.2f} €".replace(",", "_").replace(".", ",").replace("_", ".")
+
+
 def chart_axis_step(maximum_wh: float) -> float:
     raw_step = (maximum_wh * 1.12 or 1000) / 4000
     magnitude = 10 ** math.floor(math.log10(raw_step))
@@ -100,7 +106,7 @@ class Dashboard(tk.Tk):
         super().__init__()
         self.title("PV Dashboard")
         self.geometry("1180x800")
-        self.minsize(760, 650)
+        self.minsize(760, 680)
         self.configure(background=COLORS["background"])
         self.settings = load_settings()
         self.selected = date.today()
@@ -145,6 +151,7 @@ class Dashboard(tk.Tk):
         file_menu = tk.Menu(menu, tearoff=False)
         file_menu.add_command(label="Vorhandene Historie importieren ...", command=self._import_history)
         file_menu.add_command(label="Historie als CSV exportieren ...", command=self._export_history)
+        file_menu.add_command(label="Jahrespreise verwalten ...", command=self._edit_year_prices)
         file_menu.add_separator()
         file_menu.add_command(label="Beenden", command=self._close)
         menu.add_cascade(label="Datei", menu=file_menu)
@@ -209,6 +216,23 @@ class Dashboard(tk.Tk):
             self.card_values[metric] = value
             self.card_periods[metric] = period
 
+        self.economics_slot = tk.Frame(outer, background=COLORS["background"])
+        self.economics_slot.pack(fill="x")
+        self.economics_frame = tk.Frame(self.economics_slot, background="#e6f0eb", padx=12, pady=7)
+        self.economics_frame.grid_columnconfigure(0, weight=0)
+        for column in range(1, 6):
+            self.economics_frame.grid_columnconfigure(column, weight=1)
+        self.economics_title = self._label(self.economics_frame, "WIRTSCHAFTLICHKEIT", background="#e6f0eb", foreground="#4f6b60", font=("Segoe UI", 9, "bold"), anchor="w")
+        self.economics_title.grid(row=0, column=0, rowspan=2, sticky="w", padx=(0, 14))
+        self.economics_values = {}
+        for column, key, heading in ((1, "electricity", "Strompreis"), (2, "feed_in", "Einspeisevergütung"), (3, "self_consumption", "Vermiedener Bezug"), (4, "feed_revenue", "Vergütung"), (5, "annual", "Einsparung")):
+            self._label(self.economics_frame, heading, background="#e6f0eb", foreground=COLORS["muted"], font=("Segoe UI", 9), anchor="w").grid(row=0, column=column, sticky="w")
+            value = self._label(self.economics_frame, "--", background="#e6f0eb", font=("Segoe UI", 11, "bold"), anchor="w")
+            value.grid(row=1, column=column, sticky="w")
+            self.economics_values[key] = value
+        self.economics_total = self._label(self.economics_frame, "", background="#e6f0eb", foreground=COLORS["accent"], font=("Segoe UI", 11, "bold"), anchor="e")
+        self.economics_total.grid(row=0, column=6, rowspan=2, sticky="e", padx=(12, 0))
+
         chart_header = tk.Frame(outer, background=COLORS["background"])
         chart_header.pack(fill="x", pady=(0, 6))
         self.chart_title = self._label(chart_header, "Tägliche Energiewerte", font=("Segoe UI", 12, "bold"))
@@ -228,7 +252,7 @@ class Dashboard(tk.Tk):
         self.today_button = ttk.Button(date_controls, text="Heute", style="Quiet.TButton", command=self._go_to_today)
         self.today_button.grid(row=0, column=0, sticky="ns", padx=(0, 4))
 
-        self.canvas = tk.Canvas(outer, background=COLORS["surface"], highlightbackground=COLORS["border"], highlightthickness=1, height=100, bd=0)
+        self.canvas = tk.Canvas(outer, background=COLORS["surface"], highlightbackground=COLORS["border"], highlightthickness=1, height=80, bd=0)
         self.canvas.pack(fill="both", expand=True)
         self.canvas.bind("<Configure>", lambda _event: self._draw_chart())
         self.canvas.bind("<Motion>", self._chart_motion)
@@ -291,6 +315,7 @@ class Dashboard(tk.Tk):
         else:
             title = "Jährliche Energiewerte"
         self.chart_title.config(text=title)
+        self._update_economics_visibility()
         self._load_history()
 
     def _move_period(self, direction: int) -> None:
@@ -328,6 +353,55 @@ class Dashboard(tk.Tk):
         if self.resolution == "month":
             return value.strftime("%Y-%m")
         return str(value.year)
+
+    def _update_economics_visibility(self) -> None:
+        if self.resolution == "year":
+            self.economics_frame.pack(fill="x", pady=(0, 10))
+        else:
+            self.economics_frame.pack_forget()
+
+    def _year_prices(self, year: int) -> dict:
+        prices = self.settings.get("yearly_prices", {})
+        values = prices.get(str(year), {}) if isinstance(prices, dict) else {}
+        return values if isinstance(values, dict) else {}
+
+    def _annual_savings(self, year: str, records: dict) -> tuple[float, float, float] | None:
+        prices = self._year_prices(int(year))
+        electricity = prices.get("electricity_price_ct")
+        feed_in = prices.get("feed_in_tariff_ct")
+        solar = self._value(records, year, "solar")
+        exported = self._value(records, year, "grid_export")
+        if electricity is None or feed_in is None or solar is None or exported is None:
+            return None
+        self_consumption = max(0.0, solar - exported)
+        avoided = self_consumption / 1000 * float(electricity) / 100
+        revenue = exported / 1000 * float(feed_in) / 100
+        return avoided, revenue, avoided + revenue
+
+    def _render_economics(self, records: dict, year: str) -> None:
+        prices = self._year_prices(int(year))
+        electricity = prices.get("electricity_price_ct")
+        feed_in = prices.get("feed_in_tariff_ct")
+        result = self._annual_savings(year, records)
+        self.economics_title.config(text=f"WIRTSCHAFTLICHKEIT {year}")
+        self.economics_values["electricity"].config(text=f"{electricity:.2f} ct/kWh".replace(".", ",") if electricity is not None else "nicht hinterlegt")
+        self.economics_values["feed_in"].config(text=f"{feed_in:.2f} ct/kWh".replace(".", ",") if feed_in is not None else "nicht hinterlegt")
+        if result is None:
+            for key in ("self_consumption", "feed_revenue", "annual"):
+                self.economics_values[key].config(text="nicht berechenbar")
+        else:
+            avoided, revenue, annual = result
+            self.economics_values["self_consumption"].config(text=format_currency(avoided))
+            self.economics_values["feed_revenue"].config(text=format_currency(revenue))
+            self.economics_values["annual"].config(text=format_currency(annual), foreground=COLORS["accent"])
+        total = 0.0
+        complete_years = 0
+        for available_year in records:
+            available_result = self._annual_savings(available_year, records)
+            if available_result is not None:
+                total += available_result[2]
+                complete_years += 1
+        self.economics_total.config(text=f"Gesamte Einsparung: {format_currency(total) if complete_years else 'nicht berechenbar'}")
 
     def _effective_history(self) -> dict:
         if self.resolution == "year":
@@ -370,6 +444,8 @@ class Dashboard(tk.Tk):
         self.date_var.set(self.selected.strftime("%d.%m.%Y"))
         records = self._effective_history()
         selected_key = self._period_key(self.selected)
+        if self.resolution == "year":
+            self._render_economics(records, selected_key)
         for metric, _label in SERIES:
             self.card_values[metric].config(text=f"{format_energy(self._value(records, selected_key, metric))} kWh")
             description = selected_key
@@ -551,6 +627,66 @@ class Dashboard(tk.Tk):
             messagebox.showerror("Export fehlgeschlagen", str(error), parent=self)
             return
         self._set_status(f"{len(rows)} gespeicherte Werte exportiert.")
+
+    def _edit_year_prices(self) -> None:
+        dialog = tk.Toplevel(self)
+        dialog.title("Jahrespreise verwalten")
+        dialog.transient(self)
+        dialog.grab_set()
+        dialog.configure(background=COLORS["background"])
+        content = tk.Frame(dialog, background=COLORS["background"], padx=20, pady=18)
+        content.pack(fill="both", expand=True)
+        self._label(content, "Preise für die Jahresberechnung", font=("Segoe UI", 12, "bold")).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 14))
+        self._label(content, "Jahr", font=("Segoe UI", 10)).grid(row=1, column=0, sticky="w", pady=5)
+        year_var = tk.StringVar(value=str(self.selected.year))
+        year_entry = ttk.Entry(content, textvariable=year_var, width=10)
+        year_entry.grid(row=1, column=1, columnspan=2, sticky="w", pady=5)
+        self._label(content, "Strompreis (ct/kWh)", font=("Segoe UI", 10)).grid(row=2, column=0, sticky="w", pady=5)
+        electricity_var = tk.StringVar()
+        electricity_entry = ttk.Entry(content, textvariable=electricity_var, width=10)
+        electricity_entry.grid(row=2, column=1, columnspan=2, sticky="w", pady=5)
+        self._label(content, "Einspeisevergütung (ct/kWh)", font=("Segoe UI", 10)).grid(row=3, column=0, sticky="w", pady=5)
+        feed_in_var = tk.StringVar()
+        feed_in_entry = ttk.Entry(content, textvariable=feed_in_var, width=10)
+        feed_in_entry.grid(row=3, column=1, columnspan=2, sticky="w", pady=5)
+
+        def load_year(*_args):
+            try:
+                values = self._year_prices(int(year_var.get().strip()))
+            except ValueError:
+                values = {}
+            electricity_var.set("" if values.get("electricity_price_ct") is None else str(values["electricity_price_ct"]).replace(".", ","))
+            feed_in_var.set("" if values.get("feed_in_tariff_ct") is None else str(values["feed_in_tariff_ct"]).replace(".", ","))
+
+        def save_year():
+            try:
+                year = int(year_var.get().strip())
+                electricity = float(electricity_var.get().strip().replace(",", "."))
+                feed_in = float(feed_in_var.get().strip().replace(",", "."))
+                if not 2000 <= year <= 2100 or not math.isfinite(electricity) or not math.isfinite(feed_in) or electricity < 0 or feed_in < 0:
+                    raise ValueError
+            except ValueError:
+                messagebox.showwarning("Jahrespreise", "Bitte Jahr und Preise als gültige, nicht negative Zahlen eingeben.", parent=dialog)
+                return
+            settings = {**self.settings, "yearly_prices": {**self.settings.get("yearly_prices", {}), str(year): {"electricity_price_ct": electricity, "feed_in_tariff_ct": feed_in}}}
+            try:
+                save_settings(settings)
+            except OSError as error:
+                messagebox.showerror("Jahrespreise", f"Speichern fehlgeschlagen: {error}", parent=dialog)
+                return
+            self.settings = settings
+            dialog.destroy()
+            self._render()
+            self._set_status(f"Preise für {year} gespeichert.")
+
+        year_entry.bind("<FocusOut>", load_year)
+        year_entry.bind("<Return>", lambda _event: load_year())
+        load_year()
+        buttons = tk.Frame(content, background=COLORS["background"])
+        buttons.grid(row=4, column=0, columnspan=3, sticky="e", pady=(14, 0))
+        ttk.Button(buttons, text="Abbrechen", command=dialog.destroy).pack(side="left", padx=(0, 8))
+        ttk.Button(buttons, text="Speichern", style="Primary.TButton", command=save_year).pack(side="left")
+        electricity_entry.focus_set()
 
     def _show_license(self) -> None:
         messagebox.showinfo(
