@@ -33,9 +33,19 @@ class CalendarTests(unittest.TestCase):
     def test_chart_axis_uses_rounded_steps(self):
         self.assertEqual(app.chart_axis_step(150000), 50)
         self.assertEqual(app.chart_axis_step(56000), 20)
-        self.assertEqual(app.chart_axis_step(10000000), 5000)
-        self.assertAlmostEqual(app.chart_axis_step(10), 0.005)
-        self.assertEqual(app.chart_axis_step(0), 0.5)
+        self.assertEqual(app.chart_axis_step(10200000), 3000)
+        self.assertEqual(app.chart_axis_step(10000000), 3000)
+        self.assertAlmostEqual(app.chart_axis_step(10), 0.003)
+        self.assertAlmostEqual(app.chart_axis_step(0), 0.25)
+
+    def test_chart_axis_utilizes_upper_third(self):
+        for exponent in range(-4, 10):
+            for mantissa in (1, 1.1, 1.49, 1.99, 2.49, 2.99, 3.99, 4.99, 5.99, 7.99, 9.99):
+                maximum_wh = mantissa * 10 ** exponent
+                axis_maximum_wh = app.chart_axis_step(maximum_wh) * 4000
+                with self.subTest(maximum_wh=maximum_wh):
+                    self.assertLessEqual(maximum_wh, axis_maximum_wh)
+                    self.assertGreaterEqual(maximum_wh / axis_maximum_wh, 2 / 3)
 
     def test_calendar_week_crosses_year(self):
         periods = app.calendar_periods(date(2027, 1, 1), "day")
@@ -167,6 +177,21 @@ class CurrentDayTests(unittest.TestCase):
 
 
 class WindowTests(unittest.TestCase):
+    def test_chart_draws_fractional_axis_labels(self):
+        with tempfile.TemporaryDirectory(prefix="pvd-axis-test-") as folder:
+            root = pathlib.Path(folder)
+            database = root / "energy.sqlite3"
+            energy_data.store_points(database, "day", "load", {date.today().isoformat(): 800})
+            with patch.object(app, "DATABASE_FILE", database), patch.object(app, "SETTINGS_FILE", root / "settings.json"), patch.object(rct_client, "AVAILABLE", False):
+                window = app.Dashboard()
+                try:
+                    window.update()
+                    labels = [window.canvas.itemcget(item, "text") for item in window.canvas.find_all() if window.canvas.type(item) == "text"]
+                    self.assertTrue(all(label in labels for label in ("0,00", "0,25", "0,50", "0,75", "1,00")))
+                finally:
+                    window.update_idletasks()
+                    window._close()
+
     def test_auto_refresh_displays_scheduled_time(self):
         class FixedClock(datetime):
             @classmethod
@@ -281,7 +306,7 @@ class WindowTests(unittest.TestCase):
                 try:
                     with patch.object(app.messagebox, "showinfo") as showinfo:
                         window._show_license()
-                    self.assertEqual(app.APP_VERSION, "2.1.1")
+                    self.assertEqual(app.APP_VERSION, "2.2.0")
                     self.assertIn(f"PV Dashboard {app.APP_VERSION}", showinfo.call_args.args[1])
                 finally:
                     window.update_idletasks()

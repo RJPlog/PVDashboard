@@ -18,7 +18,7 @@ import energy_data
 import rct_client
 
 
-APP_VERSION = "2.1.1"
+APP_VERSION = "2.2.0"
 AUTO_REFRESH_INTERVAL_MS = 10 * 60 * 1000
 BASE_DIR = Path(__file__).resolve().parent
 SETTINGS_FILE = BASE_DIR / "settings.json"
@@ -79,7 +79,7 @@ def format_currency(value: float | None) -> str:
 def chart_axis_step(maximum_wh: float) -> float:
     raw_step = (maximum_wh * 1.12 or 1000) / 4000
     magnitude = 10 ** math.floor(math.log10(raw_step))
-    return next(factor * magnitude for factor in (1, 2, 5, 10) if factor * magnitude >= raw_step)
+    return next(factor * magnitude for factor in (1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10) if factor * magnitude >= raw_step)
 
 
 def shift_month(value: date, months: int) -> date:
@@ -534,6 +534,8 @@ class Dashboard(tk.Tk):
         axis_step = chart_axis_step(max(valid, default=0))
         maximum = axis_step * 4000
         decimals = max(0, -math.floor(math.log10(axis_step)))
+        if not math.isclose(round(axis_step, decimals), axis_step, rel_tol=1e-9):
+            decimals += 1
         for tick in range(5):
             axis_y = top + plot_height * tick / 4
             canvas.create_line(left, axis_y, width - right, axis_y, fill="#e9efeb")
