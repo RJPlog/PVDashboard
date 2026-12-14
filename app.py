@@ -122,6 +122,7 @@ class Dashboard(tk.Tk):
         self.card_periods = {}
         self._create_styles()
         self._create_widgets()
+        self._update_economics_visibility()
         self.protocol("WM_DELETE_WINDOW", self._close)
         self._load_history()
         self.message_timer = self.after(150, self._drain_messages)
@@ -222,7 +223,7 @@ class Dashboard(tk.Tk):
         self.economics_frame.grid_columnconfigure(0, weight=0)
         for column in range(1, 6):
             self.economics_frame.grid_columnconfigure(column, weight=1)
-        self.economics_title = self._label(self.economics_frame, "WIRTSCHAFTLICHKEIT", background="#e6f0eb", foreground="#4f6b60", font=("Segoe UI", 9, "bold"), anchor="w")
+        self.economics_title = self._label(self.economics_frame, "WIRTSCHAFTLICHKEIT", background="#e6f0eb", foreground="#4f6b60", font=("Segoe UI", 9, "bold"), anchor="w", justify="left", height=2)
         self.economics_title.grid(row=0, column=0, rowspan=2, sticky="w", padx=(0, 14))
         self.economics_values = {}
         for column, key, heading in ((1, "electricity", "Strompreis"), (2, "feed_in", "Einspeisevergütung"), (3, "self_consumption", "Vermiedener Bezug"), (4, "feed_revenue", "Vergütung"), (5, "annual", "Einsparung")):
@@ -230,7 +231,7 @@ class Dashboard(tk.Tk):
             value = self._label(self.economics_frame, "--", background="#e6f0eb", font=("Segoe UI", 11, "bold"), anchor="w")
             value.grid(row=1, column=column, sticky="w")
             self.economics_values[key] = value
-        self.economics_total = self._label(self.economics_frame, "", background="#e6f0eb", foreground=COLORS["accent"], font=("Segoe UI", 11, "bold"), anchor="e")
+        self.economics_total = self._label(self.economics_frame, "", background="#e6f0eb", foreground=COLORS["accent"], font=("Segoe UI", 11, "bold"), anchor="e", justify="right", height=2)
         self.economics_total.grid(row=0, column=6, rowspan=2, sticky="e", padx=(12, 0))
 
         chart_header = tk.Frame(outer, background=COLORS["background"])
@@ -355,10 +356,7 @@ class Dashboard(tk.Tk):
         return str(value.year)
 
     def _update_economics_visibility(self) -> None:
-        if self.resolution == "year":
-            self.economics_frame.pack(fill="x", pady=(0, 10))
-        else:
-            self.economics_frame.pack_forget()
+        self.economics_frame.pack(fill="x", pady=(0, 10))
 
     def _year_prices(self, year: int) -> dict:
         prices = self.settings.get("yearly_prices", {})
@@ -383,7 +381,7 @@ class Dashboard(tk.Tk):
         electricity = prices.get("electricity_price_ct")
         feed_in = prices.get("feed_in_tariff_ct")
         result = self._annual_savings(year, records)
-        self.economics_title.config(text=f"WIRTSCHAFTLICHKEIT {year}")
+        self.economics_title.config(text=f"WIRTSCHAFTLICHKEIT\n{year}")
         self.economics_values["electricity"].config(text=f"{electricity:.2f} ct/kWh".replace(".", ",") if electricity is not None else "nicht hinterlegt")
         self.economics_values["feed_in"].config(text=f"{feed_in:.2f} ct/kWh".replace(".", ",") if feed_in is not None else "nicht hinterlegt")
         if result is None:
@@ -401,20 +399,23 @@ class Dashboard(tk.Tk):
             if available_result is not None:
                 total += available_result[2]
                 complete_years += 1
-        self.economics_total.config(text=f"Gesamte Einsparung: {format_currency(total) if complete_years else 'nicht berechenbar'}")
+        self.economics_total.config(text=f"Gesamte Einsparung\n{format_currency(total) if complete_years else 'nicht berechenbar'}")
+
+    def _annual_history(self) -> dict:
+        monthly = energy_data.load_history(DATABASE_FILE, "month")
+        annual = {}
+        for period, values in monthly.items():
+            year = period[:4]
+            annual.setdefault(year, {})
+            for metric, value in values.items():
+                if metric == "grid_export":
+                    value = abs(value)
+                annual[year][metric] = annual[year].get(metric, 0) + value
+        return annual
 
     def _effective_history(self) -> dict:
         if self.resolution == "year":
-            monthly = energy_data.load_history(DATABASE_FILE, "month")
-            annual = {}
-            for period, values in monthly.items():
-                year = period[:4]
-                annual.setdefault(year, {})
-                for metric, value in values.items():
-                    if metric == "grid_export":
-                        value = abs(value)
-                    annual[year][metric] = annual[year].get(metric, 0) + value
-            return annual
+            return self._annual_history()
         data = {period: values.copy() for period, values in self.history.items()}
         if self.resolution == "day" and self.snapshot and self.snapshot_host == (self.settings.get("host"), self.settings.get("port")):
             today = date.today().isoformat()
@@ -444,8 +445,7 @@ class Dashboard(tk.Tk):
         self.date_var.set(self.selected.strftime("%d.%m.%Y"))
         records = self._effective_history()
         selected_key = self._period_key(self.selected)
-        if self.resolution == "year":
-            self._render_economics(records, selected_key)
+        self._render_economics(self._annual_history(), str(self.selected.year))
         for metric, _label in SERIES:
             self.card_values[metric].config(text=f"{format_energy(self._value(records, selected_key, metric))} kWh")
             description = selected_key

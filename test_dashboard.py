@@ -183,7 +183,7 @@ class WindowTests(unittest.TestCase):
                     self.assertEqual(window.economics_values["electricity"].cget("text"), "30,00 ct/kWh")
                     self.assertEqual(window.economics_values["feed_in"].cget("text"), "8,00 ct/kWh")
                     self.assertEqual(window.economics_values["annual"].cget("text"), "0,49 €")
-                    self.assertEqual(window.economics_total.cget("text"), "Gesamte Einsparung: 0,49 €")
+                    self.assertEqual(window.economics_total.cget("text"), "Gesamte Einsparung\n0,49 €")
                     self.assertEqual(window.economics_frame.winfo_ismapped(), 1)
                 finally:
                     window.update_idletasks()
@@ -280,12 +280,16 @@ class WindowTests(unittest.TestCase):
                     window.geometry("760x650")
                     window.update()
                     self.assertEqual(window.card_values["load"].cget("text"), "12,35 kWh")
+                    self.assertTrue(window.economics_frame.winfo_ismapped())
+                    self.assertIn(str(today.year), window.economics_title.cget("text"))
                     day_labels = [window.canvas.itemcget(item, "text") for item in window.canvas.find_all() if window.canvas.type(item) == "text"]
                     self.assertTrue(all(label in day_labels for label in app.WEEKDAYS))
                     window._move_period(-1)
                     self.assertEqual(window.card_values["load"].cget("text"), "23,46 kWh")
                     window._set_resolution("month")
                     window.update()
+                    self.assertTrue(window.economics_frame.winfo_ismapped())
+                    self.assertIn(str(today.year), window.economics_title.cget("text"))
                     month_labels = [window.canvas.itemcget(item, "text") for item in window.canvas.find_all() if window.canvas.type(item) == "text"]
                     self.assertTrue(all(label in month_labels for label in app.MONTHS))
                     self.assertTrue(all(label in month_labels for label in ("0", "20", "40", "60", "80")))
