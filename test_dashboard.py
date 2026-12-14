@@ -167,6 +167,41 @@ class CurrentDayTests(unittest.TestCase):
 
 
 class WindowTests(unittest.TestCase):
+    def test_auto_refresh_displays_scheduled_time(self):
+        class FixedClock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return cls(2026, 12, 14, 23, 55, tzinfo=tz)
+
+        with tempfile.TemporaryDirectory(prefix="pvd-auto-time-test-") as folder:
+            root = pathlib.Path(folder)
+            with patch.object(app, "DATABASE_FILE", root / "energy.sqlite3"), patch.object(app, "SETTINGS_FILE", root / "settings.json"), patch.object(rct_client, "AVAILABLE", False):
+                window = app.Dashboard()
+                try:
+                    window.settings["host"] = "192.0.2.1"
+                    with patch.object(app, "datetime", FixedClock):
+                        window._schedule_auto_refresh()
+                    window.geometry("760x720")
+                    window.update()
+                    self.assertIsNotNone(window.auto_refresh_timer)
+                    self.assertEqual(window.auto_status_label.cget("text"), "Nächste Abfrage 00:05")
+                    self.assertTrue(window.refresh_button.winfo_ismapped())
+                    self.assertGreaterEqual(window.auto_status_label.winfo_width(), window.auto_status_label.winfo_reqwidth())
+                    self.assertTrue(window.status_label.winfo_ismapped())
+                    self.assertTrue(window.auto_refresh_compact)
+                    window.geometry("1180x800")
+                    window.update()
+                    self.assertFalse(window.auto_refresh_compact)
+                    self.assertTrue(window.refresh_button.winfo_ismapped())
+                    self.assertGreaterEqual(window.auto_status_label.winfo_width(), window.auto_status_label.winfo_reqwidth())
+                    window.auto_refresh_var.set(False)
+                    window._auto_refresh_changed()
+                    self.assertIsNone(window.auto_refresh_timer)
+                    self.assertEqual(window.auto_status_label.cget("text"), "deaktiviert")
+                finally:
+                    window.update_idletasks()
+                    window._close()
+
     def test_auto_refresh_starts_current_mode_after_ten_minutes(self):
         with tempfile.TemporaryDirectory(prefix="pvd-auto-refresh-test-") as folder:
             root = pathlib.Path(folder)
@@ -180,6 +215,7 @@ class WindowTests(unittest.TestCase):
                     self.assertEqual(app.AUTO_REFRESH_INTERVAL_MS, 600000)
                     self.assertEqual(calls, [("current", False)])
                 finally:
+                    window.update_idletasks()
                     window._close()
 
     def test_year_economics_uses_saved_prices_and_total(self):
@@ -245,7 +281,7 @@ class WindowTests(unittest.TestCase):
                 try:
                     with patch.object(app.messagebox, "showinfo") as showinfo:
                         window._show_license()
-                    self.assertEqual(app.APP_VERSION, "2.1.0")
+                    self.assertEqual(app.APP_VERSION, "2.1.1")
                     self.assertIn(f"PV Dashboard {app.APP_VERSION}", showinfo.call_args.args[1])
                 finally:
                     window.update_idletasks()

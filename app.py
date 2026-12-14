@@ -18,7 +18,7 @@ import energy_data
 import rct_client
 
 
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.1.1"
 AUTO_REFRESH_INTERVAL_MS = 10 * 60 * 1000
 BASE_DIR = Path(__file__).resolve().parent
 SETTINGS_FILE = BASE_DIR / "settings.json"
@@ -107,7 +107,7 @@ class Dashboard(tk.Tk):
         super().__init__()
         self.title("PV Dashboard")
         self.geometry("1180x800")
-        self.minsize(760, 680)
+        self.minsize(760, 720)
         self.configure(background=COLORS["background"])
         self.settings = load_settings()
         self.selected = date.today()
@@ -188,14 +188,18 @@ class Dashboard(tk.Tk):
         self.port_entry.pack(side="left", ipady=5, padx=(0, 8))
         self.save_button = ttk.Button(setup, text="IP speichern", style="Quiet.TButton", command=self._save_connection)
         self.save_button.pack(side="left")
-        auto_frame = tk.Frame(setup, background="#e6f0eb")
-        auto_frame.pack(side="right", padx=(12, 0))
-        self.auto_refresh_check = ttk.Checkbutton(auto_frame, text="Automatisch aktualisieren", variable=self.auto_refresh_var, command=self._auto_refresh_changed)
+        self.auto_refresh_frame = tk.Frame(setup, background="#e6f0eb")
+        self.auto_refresh_frame.pack(side="right", padx=(12, 0))
+        self.auto_refresh_check = ttk.Checkbutton(self.auto_refresh_frame, text="Automatisch aktualisieren", variable=self.auto_refresh_var, command=self._auto_refresh_changed)
         self.auto_refresh_check.pack(side="left")
-        self.auto_status_label = self._label(auto_frame, "10 min", background="#e6f0eb", foreground=COLORS["muted"], font=("Segoe UI", 9))
+        self.auto_status_label = self._label(self.auto_refresh_frame, "10 min", background="#e6f0eb", foreground=COLORS["muted"], font=("Segoe UI", 9))
         self.auto_status_label.pack(side="left", padx=(8, 0))
         self.refresh_button = ttk.Button(setup, text="Aktualisieren", style="Primary.TButton", command=lambda: self._start_sync("recent"))
         self.refresh_button.pack(side="right")
+        self.connection_setup = setup
+        self.auto_refresh_compact = None
+        setup.bind("<Configure>", lambda _event: self._layout_auto_refresh())
+        self.auto_status_label.bind("<Configure>", lambda _event: self._layout_auto_refresh())
 
         toolbar = tk.Frame(outer, background=COLORS["background"])
         toolbar.pack(fill="x", pady=(0, 12))
@@ -316,18 +320,33 @@ class Dashboard(tk.Tk):
         if self.auto_refresh_var.get():
             self._set_status("Automatische Aktualisierung aktiviert (10 Minuten).")
             self._schedule_auto_refresh()
-        elif self.auto_refresh_timer is not None:
-            self.after_cancel(self.auto_refresh_timer)
-            self.auto_refresh_timer = None
+        else:
+            if self.auto_refresh_timer is not None:
+                self.after_cancel(self.auto_refresh_timer)
+                self.auto_refresh_timer = None
             self.auto_status_label.config(text="deaktiviert")
+
+    def _layout_auto_refresh(self) -> None:
+        children = self.connection_setup.winfo_children()
+        required_width = sum(widget.winfo_reqwidth() for widget in children) + 56
+        compact = self.connection_setup.winfo_width() < required_width
+        if compact == self.auto_refresh_compact:
+            return
+        self.auto_refresh_compact = compact
+        self.auto_refresh_frame.pack_forget()
+        if compact:
+            self.auto_refresh_frame.pack(side="bottom", anchor="e", pady=(4, 0), before=children[0])
+        else:
+            self.auto_refresh_frame.pack(side="right", padx=(12, 0), before=self.refresh_button)
 
     def _schedule_auto_refresh(self) -> None:
         if self.auto_refresh_timer is not None:
             self.after_cancel(self.auto_refresh_timer)
             self.auto_refresh_timer = None
         if self.auto_refresh_var.get() and self.settings.get("host"):
-            self.auto_status_label.config(text="nächste Abfrage in 10 min")
+            next_refresh = datetime.now() + timedelta(milliseconds=AUTO_REFRESH_INTERVAL_MS)
             self.auto_refresh_timer = self.after(AUTO_REFRESH_INTERVAL_MS, self._auto_refresh_tick)
+            self.auto_status_label.config(text=f"Nächste Abfrage {next_refresh:%H:%M}")
 
     def _auto_refresh_tick(self) -> None:
         self.auto_refresh_timer = None
