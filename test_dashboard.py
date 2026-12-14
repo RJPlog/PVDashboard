@@ -93,6 +93,38 @@ class DatabaseTests(unittest.TestCase):
 
 
 class CurrentDayTests(unittest.TestCase):
+    def test_connection_and_socket_timeouts_are_ten_seconds(self):
+        with patch.object(rct_client, "AVAILABLE", True), patch.object(rct_client.socket, "create_connection") as create_connection:
+            with rct_client.RctSession("192.0.2.1", 8899):
+                create_connection.assert_called_once_with(("192.0.2.1", 8899), timeout=10)
+                create_connection.return_value.settimeout.assert_called_once_with(10)
+            create_connection.return_value.close.assert_called_once()
+
+    def test_answer_timeout_is_ten_seconds(self):
+        fake_socket = SimpleNamespace(sendall=lambda _payload: None)
+        session = rct_client.RctSession("192.0.2.1", 8899)
+        session.sock = fake_socket
+        registry = SimpleNamespace(get_by_name=lambda _name: SimpleNamespace(object_id=42))
+        commands = SimpleNamespace(READ="read")
+        with patch.object(rct_client, "Command", commands, create=True), patch.object(rct_client, "REGISTRY", registry, create=True), patch.object(rct_client, "ReceiveFrame", lambda: None, create=True), patch.object(rct_client, "make_frame", return_value=b"request", create=True), patch.object(rct_client.time, "monotonic", return_value=100), patch.object(rct_client.select, "select", return_value=([], [], [])) as select_call:
+            with self.assertRaises(TimeoutError):
+                session.query_value("energy.e_load_day")
+        select_call.assert_called_once_with([fake_socket], [], [], 10)
+
+    def test_current_mode_does_not_import_history_after_failure(self):
+        with patch.object(rct_client, "RctSession"), patch.object(rct_client, "ZoneInfo", return_value=timezone.utc), patch.object(rct_client, "read_current_day", side_effect=RuntimeError("Tageswechsel")), patch.object(rct_client, "query_history") as query_history, patch.object(rct_client, "store_points") as store_points:
+            result = rct_client.synchronize({"host": "192.0.2.1"}, pathlib.Path("unused.sqlite3"), "current", lambda _message: None, threading.Event())
+        query_history.assert_not_called()
+        store_points.assert_not_called()
+        self.assertIsNone(result["snapshot"])
+        self.assertIn("Tageswechsel", result["errors"][0])
+
+    def test_recent_mode_still_imports_history_after_current_failure(self):
+        with patch.object(rct_client, "RctSession"), patch.object(rct_client, "ZoneInfo", return_value=timezone.utc), patch.object(rct_client, "read_current_day", side_effect=RuntimeError("Tageswechsel")), patch.object(rct_client, "query_history", return_value={}) as query_history, patch.object(rct_client, "store_points", return_value=0):
+            result = rct_client.synchronize({"host": "192.0.2.1"}, pathlib.Path("unused.sqlite3"), "recent", lambda _message: None, threading.Event())
+        self.assertEqual(query_history.call_count, len(rct_client.METRICS) * 2)
+        self.assertIn("Tageswechsel", result["errors"][0])
+
     def test_current_counters_and_partial_pv(self):
         snapshot, errors = rct_client.read_current_day(FakeInverter(), timezone.utc)
         self.assertFalse(errors)
@@ -306,7 +338,7 @@ class WindowTests(unittest.TestCase):
                 try:
                     with patch.object(app.messagebox, "showinfo") as showinfo:
                         window._show_license()
-                    self.assertEqual(app.APP_VERSION, "2.2.0")
+                    self.assertEqual(app.APP_VERSION, "2.2.1")
                     self.assertIn(f"PV Dashboard {app.APP_VERSION}", showinfo.call_args.args[1])
                 finally:
                     window.update_idletasks()

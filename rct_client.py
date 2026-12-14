@@ -10,6 +10,9 @@ from zoneinfo import ZoneInfo
 from energy_data import store_points
 
 
+NETWORK_TIMEOUT_SECONDS = 10
+
+# Loggerreihen und Tageszähler verwenden dieselben internen Messgrößen (in Wh).
 METRICS = {
     "load": {"label": "Hausverbrauch", "day": "logger.day_eload_log_ts", "month": "logger.month_eload_log_ts", "current_day": "energy.e_load_day"},
     "solar_a": {"label": "PV String A", "day": "logger.day_ea_log_ts", "month": "logger.month_ea_log_ts", "current_day": "energy.e_dc_day[0]"},
@@ -38,8 +41,8 @@ class RctSession:
     def __enter__(self) -> "RctSession":
         if not AVAILABLE:
             raise RuntimeError("Das Paket rctclient ist nicht installiert. Bitte install.bat ausführen.")
-        self.sock = socket.create_connection((self.host, self.port), timeout=5)
-        self.sock.settimeout(5)
+        self.sock = socket.create_connection((self.host, self.port), timeout=NETWORK_TIMEOUT_SECONDS)
+        self.sock.settimeout(NETWORK_TIMEOUT_SECONDS)
         return self
 
     def __exit__(self, *_args) -> None:
@@ -50,6 +53,7 @@ class RctSession:
         return self._query(name, Command.READ)
 
     def query_series(self, name: str, timestamp: int):
+        # Der Logger erwartet den Abfragezeitpunkt als WRITE-Nutzlast, nicht als Konfigurationsänderung.
         return self._query(name, Command.WRITE, encode_value(DataType.INT32, timestamp))
 
     def _query(self, name: str, command, payload: bytes = b""):
@@ -57,9 +61,10 @@ class RctSession:
             raise RuntimeError("Keine Verbindung zum Wechselrichter")
         info = REGISTRY.get_by_name(name)
         self.sock.sendall(make_frame(command=command, id=info.object_id, payload=payload))
+        # TCP kann Antworten auf mehrere Pakete verteilen; Frames schrittweise zusammensetzen.
         pending = bytearray()
         frame = ReceiveFrame()
-        deadline = time.monotonic() + 8
+        deadline = time.monotonic() + NETWORK_TIMEOUT_SECONDS
         while time.monotonic() < deadline:
             ready, _, _ = select.select([self.sock], [], [], max(0, deadline - time.monotonic()))
             if not ready:
@@ -72,6 +77,7 @@ class RctSession:
                 try:
                     consumed = frame.consume(pending)
                 except (FrameCRCMismatch, FrameLengthExceeded, InvalidCommand) as error:
+                    # Fehlerhafte Daten verwerfen und ab dem nächsten möglichen Frame fortfahren.
                     del pending[:max(getattr(error, "consumed_bytes", 0), 1)]
                     frame = ReceiveFrame()
                     continue
@@ -98,6 +104,7 @@ def read_current_day(session: RctSession, device_timezone: ZoneInfo) -> tuple[di
             values[metric] = abs(value) if metric == "grid_export" else value
         except Exception as error:
             errors.append(f"{definition['label']} heute: {error}")
+    # Ein einzelner PV-String darf nicht als vollständiger Tagesertrag erscheinen.
     if ("solar_a" in values) != ("solar_b" in values):
         values.pop("solar_a", None)
         values.pop("solar_b", None)
@@ -111,6 +118,7 @@ def read_current_day(session: RctSession, device_timezone: ZoneInfo) -> tuple[di
 def query_history(session: RctSession, name: str, resolution: str, cutoff: datetime, device_timezone: ZoneInfo) -> dict[str, float]:
     cursor = datetime.now(device_timezone).replace(tzinfo=None)
     points = {}
+    # Der Logger liefert ältere Einträge; der Cursor wandert blockweise rückwärts.
     for _ in range(20000):
         if cursor <= cutoff:
             break
@@ -120,6 +128,7 @@ def query_history(session: RctSession, name: str, resolution: str, cutoff: datet
             break
         oldest = None
         for sample_time, value in result[1].items():
+            # Loggerzeiten sind Geräte-Wanduhrzeiten und dürfen nicht aus UTC umgerechnet werden.
             sample_time = sample_time.replace(tzinfo=device_timezone).replace(tzinfo=None)
             if oldest is None or sample_time < oldest:
                 oldest = sample_time
@@ -155,12 +164,13 @@ def synchronize(settings: dict, database_path, mode: str, report, stop_event, on
         try:
             snapshot, current_errors = read_current_day(session, device_timezone)
             errors.extend(current_errors)
+            # Zwischenstände sofort melden, bevor gegebenenfalls die Historie geladen wird.
             if on_snapshot is not None and snapshot["values"]:
                 on_snapshot(snapshot)
-            if mode == "current":
-                return {"snapshot": snapshot, "count": 0, "errors": errors, "cancelled": False}
         except Exception as error:
             errors.append(f"Aktuelle Tageswerte: {error}")
+        if mode == "current":
+            return {"snapshot": snapshot, "count": 0, "errors": errors, "cancelled": False}
         for resolution, cutoff in work:
             for metric, definition in METRICS.items():
                 if stop_event.is_set():

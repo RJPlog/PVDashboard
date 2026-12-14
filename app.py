@@ -18,7 +18,7 @@ import energy_data
 import rct_client
 
 
-APP_VERSION = "2.2.0"
+APP_VERSION = "2.2.1"
 AUTO_REFRESH_INTERVAL_MS = 10 * 60 * 1000
 BASE_DIR = Path(__file__).resolve().parent
 SETTINGS_FILE = BASE_DIR / "settings.json"
@@ -59,6 +59,7 @@ def load_settings() -> dict:
 
 
 def save_settings(settings: dict) -> None:
+    # Erst vollständig schreiben, dann die bisherige Datei ersetzen.
     temporary = SETTINGS_FILE.with_suffix(".tmp")
     temporary.write_text(json.dumps(settings, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     temporary.replace(SETTINGS_FILE)
@@ -77,6 +78,7 @@ def format_currency(value: float | None) -> str:
 
 
 def chart_axis_step(maximum_wh: float) -> float:
+    # Vier Achsenabschnitte in kWh, mit 12 % Freiraum über dem größten Balken.
     raw_step = (maximum_wh * 1.12 or 1000) / 4000
     magnitude = 10 ** math.floor(math.log10(raw_step))
     return next(factor * magnitude for factor in (1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10) if factor * magnitude >= raw_step)
@@ -351,6 +353,7 @@ class Dashboard(tk.Tk):
     def _auto_refresh_tick(self) -> None:
         self.auto_refresh_timer = None
         if self.auto_refresh_var.get() and self.settings.get("host"):
+            # Während einer laufenden Abfrage keine zweite Verbindung starten.
             if self.busy:
                 self._schedule_auto_refresh()
             else:
@@ -425,6 +428,8 @@ class Dashboard(tk.Tk):
         exported = self._value(records, year, "grid_export")
         if electricity is None or feed_in is None or solar is None or exported is None:
             return None
+        # Näherung: Erzeugung minus Einspeisung ist selbst genutzter Strom.
+        # Die Daten liegen in Wh und die Preise in ct/kWh vor; das Ergebnis ist Euro.
         self_consumption = max(0.0, solar - exported)
         avoided = self_consumption / 1000 * float(electricity) / 100
         revenue = exported / 1000 * float(feed_in) / 100
@@ -448,6 +453,7 @@ class Dashboard(tk.Tk):
             self.economics_values["annual"].config(text=format_currency(annual), foreground=COLORS["accent"])
         total = 0.0
         complete_years = 0
+        # Jahre ohne benötigte Werte oder Preise werden nicht zur Summe addiert.
         for available_year in records:
             available_result = self._annual_savings(available_year, records)
             if available_result is not None:
@@ -462,6 +468,7 @@ class Dashboard(tk.Tk):
             year = period[:4]
             annual.setdefault(year, {})
             for metric, value in values.items():
+                # Einspeisung kann negativ gespeichert sein; Beträge vor dem Summieren vereinheitlichen.
                 if metric == "grid_export":
                     value = abs(value)
                 annual[year][metric] = annual[year].get(metric, 0) + value
@@ -471,6 +478,8 @@ class Dashboard(tk.Tk):
         if self.resolution == "year":
             return self._annual_history()
         data = {period: values.copy() for period, values in self.history.items()}
+        # Den aktuellen Zwischenstand nur für den passenden Anschluss und Tag anzeigen;
+        # gespeicherte Loggerwerte werden dabei nicht verändert.
         if self.resolution == "day" and self.snapshot and self.snapshot_host == (self.settings.get("host"), self.settings.get("port")):
             today = date.today().isoformat()
             if self.snapshot.get("period") == today:
@@ -613,6 +622,7 @@ class Dashboard(tk.Tk):
         settings = self.settings.copy()
         self.stop_event.clear()
 
+        # Tk-Widgets nur im Hauptthread ändern; der Worker meldet Ergebnisse per Queue.
         def worker():
             try:
                 result = rct_client.synchronize(settings, DATABASE_FILE, mode, lambda text: self.messages.put(("progress", text)), self.stop_event, lambda snapshot: self.messages.put(("snapshot", snapshot)))
@@ -623,6 +633,7 @@ class Dashboard(tk.Tk):
         threading.Thread(target=worker, daemon=True).start()
 
     def _drain_messages(self) -> None:
+        # Tkinter-Timer leert die Queue; er ist keine Wechselrichter-Abfrage.
         if self.message_timer is not None:
             self.after_cancel(self.message_timer)
             self.message_timer = None
