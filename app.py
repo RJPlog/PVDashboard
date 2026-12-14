@@ -18,7 +18,7 @@ import energy_data
 import rct_client
 
 
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.1.0"
 AUTO_REFRESH_INTERVAL_MS = 10 * 60 * 1000
 BASE_DIR = Path(__file__).resolve().parent
 SETTINGS_FILE = BASE_DIR / "settings.json"

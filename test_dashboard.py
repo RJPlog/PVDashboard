@@ -245,7 +245,7 @@ class WindowTests(unittest.TestCase):
                 try:
                     with patch.object(app.messagebox, "showinfo") as showinfo:
                         window._show_license()
-                    self.assertEqual(app.APP_VERSION, "2.0.0")
+                    self.assertEqual(app.APP_VERSION, "2.1.0")
                     self.assertIn(f"PV Dashboard {app.APP_VERSION}", showinfo.call_args.args[1])
                 finally:
                     window.update_idletasks()
@@ -279,6 +279,7 @@ class WindowTests(unittest.TestCase):
                         self.assertEqual(window.date_var.get(), date.today().strftime("%d.%m.%Y"))
                         self.assertEqual(window.resolution, resolution)
                 finally:
+                    window.update_idletasks()
                     window._close()
 
     def test_window_renders_days_months_and_years(self):
