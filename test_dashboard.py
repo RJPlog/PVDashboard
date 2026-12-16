@@ -1,4 +1,5 @@
 import pathlib
+import json
 import sqlite3
 import tempfile
 import threading
@@ -9,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import app
+import economics
 import energy_data
 import rct_client
 
@@ -64,6 +66,42 @@ class CalendarTests(unittest.TestCase):
         self.assertEqual(years[-1], date(2028, 1, 1))
         self.assertEqual(app.shift_year(date(2028, 2, 29), 1), date(2029, 2, 28))
         self.assertEqual(app.format_energy(12345), "12,35")
+
+
+class EconomicsTests(unittest.TestCase):
+    def test_legacy_year_prices_are_converted_without_mutation(self):
+        settings = {"yearly_prices": {"2024": {"electricity_price_ct": 30, "feed_in_tariff_ct": 8}}}
+        periods = economics.price_periods(settings)
+        self.assertEqual(len(periods), 2)
+        self.assertEqual(periods[0], {"start": "2024-01-01", "end": "2024-12-31", "kind": "electricity", "price": 30})
+        self.assertNotIn("price_periods", settings)
+        self.assertEqual(economics.price_periods({**settings, "price_periods": []}), [])
+
+    def test_price_period_validation(self):
+        first = {"start": "2024-01-01", "end": "2024-06-30", "kind": "electricity", "price": 30}
+        second = {"start": "2024-07-01", "end": "", "kind": "electricity", "price": 25}
+        economics.validate_periods([first, second, {**first, "kind": "feed_in"}])
+        with self.assertRaises(ValueError):
+            economics.validate_periods([first, {**second, "start": "2024-06-30"}])
+        for invalid in ({**first, "price": float("nan")}, {**first, "end": "2023-12-31"}, {**first, "price": -1}):
+            with self.assertRaises(ValueError):
+                economics.validate_periods([invalid])
+
+    def test_daily_tariffs_and_missing_ranges(self):
+        periods = [
+            {"start": "2024-02-28", "end": "2024-02-28", "kind": "electricity", "price": 30},
+            {"start": "2024-02-29", "end": "", "kind": "electricity", "price": 20},
+            {"start": "2024-02-28", "end": "2024-02-29", "kind": "feed_in", "price": 8},
+        ]
+        daily = {"2024-02-28": {"solar_a": 2000, "solar_b": 0, "grid_export": -500}, "2024-02-29": {"solar_a": 2000, "solar_b": 0, "grid_export": 500}}
+        result = economics.calculate(daily, periods, date(2024, 2, 28), date(2024, 3, 2))
+        self.assertAlmostEqual(result["avoided"], 0.75)
+        self.assertAlmostEqual(result["revenue"], 0.08)
+        self.assertEqual(result["missing"]["feed_in"], [date(2024, 3, 1), date(2024, 3, 2)])
+        self.assertEqual(economics.date_ranges(result["missing"]["solar_a"]), [(date(2024, 3, 1), date(2024, 3, 2))])
+        partial = economics.calculate({"2024-02-28": {"solar_a": 2000, "grid_export": -500}}, periods, date(2024, 2, 28), date(2024, 2, 28))
+        self.assertEqual(partial["avoided_days"], 0)
+        self.assertEqual(partial["missing"]["solar_b"], [date(2024, 2, 28)])
 
 
 class DatabaseTests(unittest.TestCase):
@@ -209,6 +247,112 @@ class CurrentDayTests(unittest.TestCase):
 
 
 class WindowTests(unittest.TestCase):
+    def test_dashboard_applies_midyear_price_changes(self):
+        with tempfile.TemporaryDirectory(prefix="pvd-price-change-") as folder:
+            root = pathlib.Path(folder)
+            database = root / "energy.sqlite3"
+            year = date.today().year - 1
+            for metric, value in (("solar_a", 2000), ("solar_b", 0), ("grid_export", -500)):
+                energy_data.store_points(database, "day", metric, {f"{year}-06-30": value, f"{year}-07-01": value})
+            with patch.object(app, "DATABASE_FILE", database), patch.object(app, "SETTINGS_FILE", root / "settings.json"), patch.object(rct_client, "AVAILABLE", False):
+                window = app.Dashboard()
+                try:
+                    window.settings["price_periods"] = [
+                        {"start": f"{year}-01-01", "end": f"{year}-06-30", "kind": "electricity", "price": 30},
+                        {"start": f"{year}-07-01", "end": f"{year}-12-31", "kind": "electricity", "price": 20},
+                        {"start": f"{year}-01-01", "end": f"{year}-12-31", "kind": "feed_in", "price": 8},
+                    ]
+                    window.selected = date(year, 7, 1)
+                    window._render()
+                    self.assertEqual(window.economics_title.cget("text"), f"WIRTSCHAFTLICHKEIT\nam Tag 01.07.{year % 100:02d}")
+                    self.assertEqual(window.economics_values["self_consumption"].cget("text"), "0,30 €")
+                    self.assertEqual(window.economics_values["feed_revenue"].cget("text"), "0,04 €")
+                    self.assertEqual(window.economics_values["annual"].cget("text"), "0,34 €")
+                    self.assertEqual(window.economics_total.cget("text"), "Gesamte Einsparung\n0,83 €")
+                    window._set_resolution("month")
+                    self.assertEqual(window.economics_title.cget("text"), f"WIRTSCHAFTLICHKEIT\nim Monat 07/{year % 100:02d}")
+                    self.assertEqual(window.economics_values["annual"].cget("text"), "0,34 €")
+                    self.assertEqual(window.economics_total.cget("text"), "Gesamte Einsparung\n0,83 €")
+                    window._set_resolution("year")
+                    self.assertEqual(window.economics_title.cget("text"), f"WIRTSCHAFTLICHKEIT\nim Jahr {year}")
+                    self.assertEqual(window.economics_values["annual"].cget("text"), "0,83 €")
+                    self.assertEqual(window.economics_total.cget("text"), "Gesamte Einsparung\n0,83 €")
+                finally:
+                    window.update_idletasks()
+                    window._close()
+
+    def test_partial_live_snapshot_does_not_mix_with_stored_values(self):
+        with tempfile.TemporaryDirectory(prefix="pvd-snapshot-economics-") as folder:
+            root = pathlib.Path(folder)
+            database = root / "energy.sqlite3"
+            today = date.today().isoformat()
+            for metric, value in (("solar_a", 1000), ("solar_b", 1000), ("grid_export", 500)):
+                energy_data.store_points(database, "day", metric, {today: value})
+            with patch.object(app, "DATABASE_FILE", database), patch.object(app, "SETTINGS_FILE", root / "settings.json"), patch.object(rct_client, "AVAILABLE", False):
+                window = app.Dashboard()
+                try:
+                    window.snapshot_host = (window.settings.get("host"), window.settings.get("port"))
+                    window.snapshot = {"period": today, "values": {"grid_export": 700}}
+                    daily, _, _ = window._economics_data()
+                    self.assertEqual(daily[today]["grid_export"], 700)
+                    self.assertNotIn("solar_a", daily[today])
+                    self.assertNotIn("solar_b", daily[today])
+                finally:
+                    window.update_idletasks()
+                    window._close()
+
+    def test_price_window_add_edit_delete_and_show_missing_days(self):
+        def descendants(widget):
+            for child in widget.winfo_children():
+                yield child
+                yield from descendants(child)
+
+        def button(widget, text):
+            return next(child for child in descendants(widget) if child.winfo_class() == "TButton" and child.cget("text") == text)
+
+        with tempfile.TemporaryDirectory(prefix="pvd-price-dialog-") as folder:
+            root = pathlib.Path(folder)
+            database = root / "energy.sqlite3"
+            settings_path = root / "settings.json"
+            year = date.today().year
+            energy_data.store_points(database, "month", "solar_a", {f"{year}-01": 1000})
+            with patch.object(app, "DATABASE_FILE", database), patch.object(app, "SETTINGS_FILE", settings_path), patch.object(rct_client, "AVAILABLE", False):
+                window = app.Dashboard()
+                try:
+                    window.settings["yearly_prices"] = {str(year): {"electricity_price_ct": 30, "feed_in_tariff_ct": 8}}
+                    window._render()
+                    self.assertEqual(window.economics_values["annual"].cget("text"), "nicht berechenbar")
+                    window._edit_price_periods()
+                    dialog = next(child for child in window.winfo_children() if child.winfo_class() == "Toplevel")
+                    table = next(child for child in descendants(dialog) if child.winfo_class() == "Treeview")
+                    missing = next(child for child in descendants(dialog) if child.winfo_class() == "Text")
+                    self.assertEqual(len(table.get_children()), 2)
+                    self.assertIn("Tageswert fehlt: PV String A", missing.get("1.0", "end"))
+                    table.selection_set(table.get_children()[0])
+                    button(dialog, "Bearbeiten").invoke()
+                    editor = next(child for child in dialog.winfo_children() if child.winfo_class() == "Toplevel")
+                    entries = [child for child in descendants(editor) if child.winfo_class() == "TEntry"]
+                    entries[2].delete(0, "end")
+                    entries[2].insert(0, "35,5")
+                    button(editor, "Speichern").invoke()
+                    saved = json.loads(settings_path.read_text(encoding="utf-8"))
+                    self.assertEqual(saved["price_periods"][0]["price"], 35.5)
+                    self.assertIn("yearly_prices", saved)
+                    table.selection_set(table.get_children()[0])
+                    with patch.object(app.messagebox, "askyesno", return_value=True):
+                        button(dialog, "Löschen").invoke()
+                    self.assertEqual(len(json.loads(settings_path.read_text(encoding="utf-8"))["price_periods"]), 1)
+                    button(dialog, "+ Zeitraum hinzufügen").invoke()
+                    editor = next(child for child in dialog.winfo_children() if child.winfo_class() == "Toplevel")
+                    entries = [child for child in descendants(editor) if child.winfo_class() == "TEntry"]
+                    entries[2].insert(0, "22,5")
+                    button(editor, "Speichern").invoke()
+                    self.assertEqual(len(json.loads(settings_path.read_text(encoding="utf-8"))["price_periods"]), 2)
+                    dialog.destroy()
+                finally:
+                    window.update_idletasks()
+                    window._close()
+
     def test_chart_draws_fractional_axis_labels(self):
         with tempfile.TemporaryDirectory(prefix="pvd-axis-test-") as folder:
             root = pathlib.Path(folder)
@@ -282,17 +426,29 @@ class WindowTests(unittest.TestCase):
             year = date.today().year
             for metric, value in (("solar_a", 1000), ("solar_b", 1000), ("grid_export", -500)):
                 energy_data.store_points(database, "month", metric, {f"{year}-01": value})
+                energy_data.store_points(database, "day", metric, {f"{year}-01-01": value})
             with patch.object(app, "DATABASE_FILE", database), patch.object(app, "SETTINGS_FILE", root / "settings.json"), patch.object(rct_client, "AVAILABLE", False):
                 window = app.Dashboard()
                 try:
                     window.settings["yearly_prices"] = {str(year): {"electricity_price_ct": 30.0, "feed_in_tariff_ct": 8.0}}
+                    window.selected = date(year, 1, 1)
                     window._set_resolution("year")
                     window.update()
-                    self.assertEqual(window.economics_values["electricity"].cget("text"), "30,00 ct/kWh")
-                    self.assertEqual(window.economics_values["feed_in"].cget("text"), "8,00 ct/kWh")
+                    self.assertNotIn("electricity", window.economics_values)
+                    self.assertNotIn("feed_in", window.economics_values)
+                    self.assertEqual(window.economics_title.cget("text"), f"WIRTSCHAFTLICHKEIT\nim Jahr {year}")
                     self.assertEqual(window.economics_values["annual"].cget("text"), "0,49 €")
                     self.assertEqual(window.economics_total.cget("text"), "Gesamte Einsparung\n0,49 €")
                     self.assertEqual(window.economics_frame.winfo_ismapped(), 1)
+                    window.geometry("760x720")
+                    window.update()
+                    frame_right = window.economics_frame.winfo_rootx() + window.economics_frame.winfo_width()
+                    self.assertLessEqual(window.economics_total.winfo_rootx() + window.economics_total.winfo_width(), frame_right)
+                    self.assertLessEqual(frame_right, window.winfo_rootx() + window.winfo_width())
+                    title_right = window.economics_title.winfo_rootx() + window.economics_title.winfo_width()
+                    total_left = window.economics_total.winfo_rootx()
+                    group_center = window.economics_metrics.winfo_rootx() + window.economics_metrics.winfo_width() / 2
+                    self.assertLess(abs(group_center - (title_right + total_left) / 2), 5)
                 finally:
                     window.update_idletasks()
                     window._close()
@@ -390,7 +546,7 @@ class WindowTests(unittest.TestCase):
                     window.update()
                     self.assertEqual(window.card_values["load"].cget("text"), "12,35 kWh")
                     self.assertTrue(window.economics_frame.winfo_ismapped())
-                    self.assertIn(str(today.year), window.economics_title.cget("text"))
+                    self.assertEqual(window.economics_title.cget("text"), f"WIRTSCHAFTLICHKEIT\nam Tag {today:%d.%m.%y}")
                     day_labels = [window.canvas.itemcget(item, "text") for item in window.canvas.find_all() if window.canvas.type(item) == "text"]
                     self.assertTrue(all(label in day_labels for label in app.WEEKDAYS))
                     window._move_period(-1)
@@ -398,7 +554,7 @@ class WindowTests(unittest.TestCase):
                     window._set_resolution("month")
                     window.update()
                     self.assertTrue(window.economics_frame.winfo_ismapped())
-                    self.assertIn(str(today.year), window.economics_title.cget("text"))
+                    self.assertEqual(window.economics_title.cget("text"), f"WIRTSCHAFTLICHKEIT\nim Monat {today:%m/%y}")
                     month_labels = [window.canvas.itemcget(item, "text") for item in window.canvas.find_all() if window.canvas.type(item) == "text"]
                     self.assertTrue(all(label in month_labels for label in app.MONTHS))
                     self.assertTrue(all(label in month_labels for label in ("0", "20", "40", "60", "80")))
@@ -412,6 +568,7 @@ class WindowTests(unittest.TestCase):
                     self.assertEqual(window.selected, date(2024, 5, 15))
                     self.assertEqual(window.date_var.get(), "15.05.2024")
                     window.update()
+                    self.assertEqual(window.economics_title.cget("text"), "WIRTSCHAFTLICHKEIT\nim Jahr 2024")
                     year_labels = [window.canvas.itemcget(item, "text") for item in window.canvas.find_all() if window.canvas.type(item) == "text"]
                     self.assertIn("2024", year_labels)
                     self.assertIn("Jährliche Energiewerte", window.chart_title.cget("text"))
